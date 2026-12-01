@@ -19,7 +19,6 @@ async def _create_simple_part(client, headers, name: str, stock: int, safe_stock
             "model": f"{name}-M",
             "category": "测试分类",
             "brand": "测试品牌",
-            "stock": stock,
             "safe_stock": safe_stock,
             "purchase_price": "10.00",
             "sale_price": "20.00",
@@ -27,7 +26,20 @@ async def _create_simple_part(client, headers, name: str, stock: int, safe_stock
         headers=headers,
     )
     assert response.status_code == 201, response.text
-    return response.json()["id"]
+    part_id = response.json()["id"]
+    if stock > 0:
+        adjusted = await client.post(
+            "/api/v1/inventory/adjustments",
+            json={
+                "type": "opening",
+                "biz_date": "2026-12-01",
+                "reason": "测试期初",
+                "items": [{"part_id": part_id, "change_qty": stock, "unit_cost": "10.00"}],
+            },
+            headers=headers,
+        )
+        assert adjusted.status_code == 201, adjusted.text
+    return part_id
 
 
 async def test_purchase_inbound_increases_stock_and_writes_log(client, seed_data, boss_headers):
@@ -54,18 +66,20 @@ async def test_purchase_inbound_increases_stock_and_writes_log(client, seed_data
     part = await _get_part(client, seed_data["part_id"], boss_headers)
     assert part["stock"] == 15
 
-    logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"part_id": seed_data["part_id"], "change_type": "in"},
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "purchase"},
         headers=boss_headers,
     )
-    assert logs.status_code == 200
-    assert logs.json()["total"] == 1
-    log = logs.json()["items"][0]
-    assert log["change_qty"] == 5
-    assert log["before_stock"] == 10
-    assert log["after_stock"] == 15
-    assert log["operator_name"] == "boss"
+    assert movements.status_code == 200
+    assert movements.json()["total"] == 1
+    movement = movements.json()["items"][0]
+    assert movement["change_qty"] == 5
+    assert movement["before_stock"] == 10
+    assert movement["after_stock"] == 15
+    assert movement["operator_name"] == "boss"
+    assert movement["source_type"] == "purchase"
+    assert movement["source_no"] == order["order_no"]
 
     order_list = await client.get("/api/v1/purchases", headers=boss_headers)
     assert order_list.json()["total"] == 1
@@ -127,15 +141,17 @@ async def test_sale_outbound_deducts_stock_and_writes_log(client, seed_data, bos
     part = await _get_part(client, seed_data["part_id"], boss_headers)
     assert part["stock"] == 6
 
-    logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"part_id": seed_data["part_id"], "change_type": "out"},
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "sale"},
         headers=boss_headers,
     )
-    log = logs.json()["items"][0]
-    assert log["change_qty"] == -4
-    assert log["before_stock"] == 10
-    assert log["after_stock"] == 6
+    movement = movements.json()["items"][0]
+    assert movement["change_qty"] == -4
+    assert movement["before_stock"] == 10
+    assert movement["after_stock"] == 6
+    assert movement["unit_cost"] == "12.50"
+    assert Decimal(order["items"][0]["cost_price"]) == Decimal("12.50")
 
 
 async def test_sale_outbound_rejects_oversell_and_rolls_back(client, seed_data, boss_headers):
@@ -162,12 +178,12 @@ async def test_sale_outbound_rejects_oversell_and_rolls_back(client, seed_data, 
     sales = await client.get("/api/v1/sales", headers=boss_headers)
     assert sales.json()["total"] == 0
 
-    out_logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"change_type": "out"},
+    out_movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"source_type": "sale"},
         headers=boss_headers,
     )
-    assert out_logs.json()["total"] == 0
+    assert out_movements.json()["total"] == 0
 
 
 async def test_multi_item_sale_is_atomic_when_one_item_is_short(client, seed_data, boss_headers):
@@ -197,12 +213,12 @@ async def test_multi_item_sale_is_atomic_when_one_item_is_short(client, seed_dat
     sales = await client.get("/api/v1/sales", headers=boss_headers)
     assert sales.json()["total"] == 0
 
-    out_logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"change_type": "out"},
+    out_movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"source_type": "sale"},
         headers=boss_headers,
     )
-    assert out_logs.json()["total"] == 0
+    assert out_movements.json()["total"] == 0
 
 
 async def test_sale_rejects_duplicate_parts(client, seed_data, boss_headers):

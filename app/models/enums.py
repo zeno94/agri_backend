@@ -28,8 +28,37 @@ class OrderStatus(StrEnum):
 
 
 class ChangeType(StrEnum):
-    """库存变动类型：采购入库 / 销售出库 / 盘点调整。"""
+    """旧库存流水类型，仅用于历史数据兼容。"""
 
     IN = "in"
     OUT = "out"
     CHECK = "check"
+
+
+class MovementSource(StrEnum):
+    """V2 库存变动来源。"""
+
+    PURCHASE = "purchase"
+    SALE = "sale"
+    OPENING = "opening"
+    ADJUSTMENT = "adjustment"
+    PURCHASE_RETURN = "purchase_return"
+    SALE_RETURN = "sale_return"
+    LEGACY = "legacy"
+
+
+class AdjustmentType(StrEnum):
+    """库存调整单类型。"""
+
+    OPENING = "opening"
+    COUNT_GAIN = "count_gain"
+    COUNT_LOSS = "count_loss"
+    DAMAGE = "damage"
+    OTHER = "other"
+
+
+class AdjustmentStatus(StrEnum):
+    """库存调整单状态。"""
+
+    POSTED = "posted"
+    VOIDED = "voided"

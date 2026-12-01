@@ -94,6 +94,7 @@ async def seed_data(session_factory):
             stock=10,
             safe_stock=5,
             purchase_price=Decimal("12.50"),
+            avg_cost=Decimal("12.50"),
             sale_price=Decimal("25.00"),
         )
         low_part = Part(
@@ -104,6 +105,7 @@ async def seed_data(session_factory):
             stock=2,
             safe_stock=10,
             purchase_price=Decimal("35.00"),
+            avg_cost=Decimal("35.00"),
             sale_price=Decimal("68.00"),
         )
         session.add_all([boss, employee, supplier, customer, part, low_part])

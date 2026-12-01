@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Index, Integer, Numeric, String
+from sqlalchemy import CheckConstraint, Date, Index, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, big_int_pk
@@ -30,6 +31,7 @@ class PurchaseOrder(TimestampMixin, Base):
     total_amount: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("0.00"), server_default="0.00"
     )
+    biz_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True, comment="业务日期（Asia/Shanghai）")
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

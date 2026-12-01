@@ -76,15 +76,14 @@ async def purchase_summary(db: AsyncSession, *, start: datetime, end: datetime) 
 
 
 async def sales_items_summary(db: AsyncSession, *, start: datetime, end: datetime) -> tuple[int, Decimal]:
-    """返回指定区间销售的 (件数, 按当前参考进货价估算的销售成本)。"""
+    """返回指定区间销售的 (件数, 销售时成本快照合计)。"""
     stmt = (
         select(
             func.coalesce(func.sum(SaleItem.quantity), 0),
-            func.coalesce(func.sum(Part.purchase_price * SaleItem.quantity), 0),
+            func.coalesce(func.sum(SaleItem.cost_price * SaleItem.quantity), 0),
         )
         .select_from(SaleItem)
         .join(SaleOrder, SaleOrder.id == SaleItem.order_id)
-        .join(Part, Part.id == SaleItem.part_id)
         .where(*_completed_sale_conditions(start, end))
     )
     quantity, cost = (await db.execute(stmt)).one()

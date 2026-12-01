@@ -22,16 +22,17 @@ from app.core.cache import invalidate_parts_cache
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.money import generate_order_no, money
-from app.core.time import local_day_end_exclusive, local_day_start
+from app.core.time import local_day_start, to_local_date
 from app.crud import customer as crud_customer
 from app.crud import order as crud_order
 from app.crud import part as crud_part
-from app.models.enums import ChangeType, OrderStatus, UserRole
-from app.models.inventory_log import InventoryLog
+from app.db.base import utcnow
+from app.models.enums import OrderStatus, UserRole
 from app.models.sale import SaleItem, SaleOrder
 from app.models.user import User
 from app.schemas.order import OrderItemOut
 from app.schemas.sale import SaleOrderCreate, SaleOrderOut, SaleOrderPage
+from app.services import inventory as inventory_service
 from app.services.common import calc_pages
 from app.services.customer import customer_display_name as build_customer_display_name
 
@@ -49,6 +50,7 @@ def _to_out(order: SaleOrder) -> SaleOrderOut:
         status=OrderStatus(order.status),
         operator_id=order.operator_id,
         operator_name=order.operator.username if order.operator is not None else "",
+        biz_date=order.biz_date,
         remark=order.remark,
         created_at=order.created_at,
         items=[
@@ -57,6 +59,7 @@ def _to_out(order: SaleOrder) -> SaleOrderOut:
                 part_name=item.part.name if item.part is not None else "",
                 quantity=item.quantity,
                 price=item.price,
+                cost_price=item.cost_price,
                 amount=money(item.price * item.quantity),
             )
             for item in order.items
@@ -115,11 +118,13 @@ async def create_outbound(
             )
 
         # 3) 校验通过后创建单据并统一扣减库存
+        biz_date = payload.biz_date or to_local_date(utcnow())
         order = SaleOrder(
             order_no=generate_order_no("SO"),
             customer_id=customer.id,
             operator_id=operator.id,
             total_amount=Decimal("0.00"),
+            biz_date=biz_date,
             status=OrderStatus.COMPLETED.value,
             remark=payload.remark,
         )
@@ -130,8 +135,16 @@ async def create_outbound(
         for item in payload.items:
             part = parts[item.part_id]
             unit_price = money(item.price if item.price is not None else part.sale_price)
-            before_stock = part.stock
-            part.stock = before_stock - item.quantity
+            cost_price, _ = await inventory_service.issue_sale(
+                db,
+                part,
+                quantity=item.quantity,
+                source_id=order.id,
+                source_no=order.order_no,
+                operator_id=operator.id,
+                occurred_at=local_day_start(biz_date),
+                remark=f"销售出库 {order.order_no}",
+            )
 
             db.add(
                 SaleItem(
@@ -139,17 +152,7 @@ async def create_outbound(
                     part_id=part.id,
                     quantity=item.quantity,
                     price=unit_price,
-                )
-            )
-            db.add(
-                InventoryLog(
-                    part_id=part.id,
-                    change_type=ChangeType.OUT.value,
-                    change_qty=-item.quantity,
-                    before_stock=before_stock,
-                    after_stock=part.stock,
-                    operator_id=operator.id,
-                    remark=f"销售出库 {order.order_no}",
+                    cost_price=cost_price,
                 )
             )
             total_amount += unit_price * item.quantity
@@ -187,8 +190,8 @@ async def list_outbound_orders(
         db,
         page=page,
         size=size,
-        start=local_day_start(start_date) if start_date else None,
-        end=local_day_end_exclusive(end_date) if end_date else None,
+        start_date=start_date,
+        end_date=end_date,
         customer_id=customer_id,
         keyword=keyword,
     )

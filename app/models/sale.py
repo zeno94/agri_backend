@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Index, Integer, Numeric, String
+from sqlalchemy import CheckConstraint, Date, Index, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, big_int_pk
@@ -30,6 +31,7 @@ class SaleOrder(TimestampMixin, Base):
     total_amount: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("0.00"), server_default="0.00"
     )
+    biz_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True, comment="业务日期（Asia/Shanghai）")
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
@@ -65,6 +67,7 @@ class SaleItem(Base):
     __table_args__ = (
         CheckConstraint("quantity > 0", name="quantity_positive"),
         CheckConstraint("price >= 0", name="price_non_negative"),
+        CheckConstraint("cost_price >= 0", name="cost_price_non_negative"),
         Index("ix_sale_items_order_id", "order_id"),
         Index("ix_sale_items_part_id", "part_id"),
     )
@@ -74,6 +77,9 @@ class SaleItem(Base):
     part_id: Mapped[int] = mapped_column(big_int_pk(), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    cost_price: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default="0.00", comment="销售时成本快照"
+    )
 
     order: Mapped[SaleOrder] = relationship(
         "SaleOrder",

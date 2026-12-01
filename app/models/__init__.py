@@ -2,7 +2,15 @@
 
 from app.models.audit_log import AuditLog
 from app.models.customer import Customer, CustomerFollowup
-from app.models.enums import ChangeType, OrderStatus, UserRole
+from app.models.enums import (
+    AdjustmentStatus,
+    AdjustmentType,
+    ChangeType,
+    MovementSource,
+    OrderStatus,
+    UserRole,
+)
+from app.models.inventory import InventoryAdjustment, InventoryAdjustmentItem, InventoryMovement
 from app.models.inventory_log import InventoryLog
 from app.models.module import Module, UserModule
 from app.models.part import Part
@@ -12,12 +20,18 @@ from app.models.supplier import Supplier
 from app.models.user import User
 
 __all__ = [
+    "AdjustmentStatus",
+    "AdjustmentType",
     "AuditLog",
     "ChangeType",
     "Customer",
     "CustomerFollowup",
+    "InventoryAdjustment",
+    "InventoryAdjustmentItem",
     "InventoryLog",
+    "InventoryMovement",
     "Module",
+    "MovementSource",
     "OrderStatus",
     "Part",
     "PurchaseItem",

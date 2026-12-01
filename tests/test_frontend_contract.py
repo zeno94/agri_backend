@@ -51,6 +51,7 @@ async def test_create_part_accepts_frontend_price_payload(client, seed_data, bos
             "category": "灯具",
             "stock": 5,
             "safe_stock": 2,
+            "purchase_price": 45.0,
             "price": 88.5,
         },
         headers=boss_headers,
@@ -59,7 +60,8 @@ async def test_create_part_accepts_frontend_price_payload(client, seed_data, bos
     assert response.status_code == 201, response.text
     body = response.json()
     assert Decimal(body["sale_price"]) == Decimal("88.50")
-    assert Decimal(body["purchase_price"]) == Decimal("0.00")
+    assert Decimal(body["purchase_price"]) == Decimal("45.00")
+    assert body["stock"] == 0
 
 
 async def test_purchase_inbound_accepts_supplier_id_and_unit_price(client, seed_data, boss_headers):

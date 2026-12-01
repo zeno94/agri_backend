@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -99,5 +100,17 @@ async def list_purchases(
     _current_user: CurrentUser,
     page: Annotated[int, Query(ge=1, le=10_000)] = 1,
     size: Annotated[int, Query(ge=1, le=100)] = 20,
+    start_date: Annotated[date | None, Query(description="业务开始日期（含）")] = None,
+    end_date: Annotated[date | None, Query(description="业务结束日期（含）")] = None,
+    supplier_id: Annotated[int | None, Query(gt=0)] = None,
+    keyword: Annotated[str | None, Query(max_length=32, description="采购单号关键词")] = None,
 ) -> Page[PurchaseOrderOut]:
-    return await purchase_service.list_inbound_orders(db, page=page, size=size)
+    return await purchase_service.list_inbound_orders(
+        db,
+        page=page,
+        size=size,
+        start_date=start_date,
+        end_date=end_date,
+        supplier_id=supplier_id,
+        keyword=keyword.strip() if keyword else None,
+    )

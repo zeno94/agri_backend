@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -23,16 +23,37 @@ async def get_sale_detail(db: AsyncSession, order_id: int) -> SaleOrder | None:
     return await db.scalar(stmt)
 
 
-async def list_purchase_orders(db: AsyncSession, *, page: int, size: int) -> tuple[list[PurchaseOrder], int]:
-    total = await db.scalar(select(func.count(PurchaseOrder.id))) or 0
+async def list_purchase_orders(
+    db: AsyncSession,
+    *,
+    page: int,
+    size: int,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    supplier_id: int | None = None,
+    keyword: str | None = None,
+) -> tuple[list[PurchaseOrder], int]:
+    conditions = []
+    if start_date is not None:
+        conditions.append(PurchaseOrder.biz_date >= start_date)
+    if end_date is not None:
+        conditions.append(PurchaseOrder.biz_date <= end_date)
+    if supplier_id is not None:
+        conditions.append(PurchaseOrder.supplier_id == supplier_id)
+    if keyword:
+        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        conditions.append(PurchaseOrder.order_no.like(f"%{escaped}%", escape="\\"))
+
+    total = await db.scalar(select(func.count(PurchaseOrder.id)).where(*conditions)) or 0
     rows = await db.scalars(
         select(PurchaseOrder)
+        .where(*conditions)
         .options(selectinload(PurchaseOrder.items))
-        .order_by(PurchaseOrder.id.desc())
+        .order_by(PurchaseOrder.biz_date.desc(), PurchaseOrder.id.desc())
         .offset((page - 1) * size)
         .limit(size)
     )
-    return list(rows.all()), total
+    return list(rows.all()), int(total)
 
 
 async def list_sale_orders(
@@ -40,17 +61,17 @@ async def list_sale_orders(
     *,
     page: int,
     size: int,
-    start: datetime | None = None,
-    end: datetime | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
     customer_id: int | None = None,
     keyword: str | None = None,
 ) -> tuple[list[SaleOrder], int, Decimal]:
     """销售单分页查询，返回 (当前页, 总单数, 筛选结果总金额)。"""
     conditions = []
-    if start is not None:
-        conditions.append(SaleOrder.created_at >= start)
-    if end is not None:
-        conditions.append(SaleOrder.created_at < end)
+    if start_date is not None:
+        conditions.append(SaleOrder.biz_date >= start_date)
+    if end_date is not None:
+        conditions.append(SaleOrder.biz_date <= end_date)
     if customer_id is not None:
         conditions.append(SaleOrder.customer_id == customer_id)
     if keyword:
@@ -69,7 +90,7 @@ async def list_sale_orders(
         select(SaleOrder)
         .where(*conditions)
         .options(selectinload(SaleOrder.items))
-        .order_by(SaleOrder.created_at.desc(), SaleOrder.id.desc())
+        .order_by(SaleOrder.biz_date.desc(), SaleOrder.created_at.desc(), SaleOrder.id.desc())
         .offset((page - 1) * size)
         .limit(size)
     )

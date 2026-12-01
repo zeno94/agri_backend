@@ -12,8 +12,10 @@ from fastapi.responses import JSONResponse
 from app.api.deps import CacheClient, CurrentBoss, CurrentUser, DbSession, require_module
 from app.core import idempotency, metrics
 from app.core.exceptions import AppError
+from app.schemas.returns import SaleReturnCreate, SaleReturnOut
 from app.schemas.sale import SaleOrderCreate, SaleOrderOut, SaleOrderPage
 from app.services import audit as audit_service
+from app.services import returns as returns_service
 from app.services import sale as sale_service
 
 router = APIRouter(prefix="/sales", tags=["销售出库"])
@@ -149,3 +151,19 @@ async def void_sale_order(
     current_boss: CurrentBoss,
 ) -> SaleOrderOut:
     return await sale_service.void_outbound(db, cache, order_id, current_boss)
+
+
+@router.post(
+    "/{order_id}/returns",
+    response_model=SaleReturnOut,
+    status_code=201,
+    summary="销售退货（仅 boss）",
+)
+async def create_sale_return(
+    order_id: int,
+    payload: SaleReturnCreate,
+    db: DbSession,
+    cache: CacheClient,
+    current_boss: CurrentBoss,
+) -> SaleReturnOut:
+    return await returns_service.create_sale_return(db, cache, order_id, payload, current_boss)

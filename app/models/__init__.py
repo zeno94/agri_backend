@@ -15,6 +15,7 @@ from app.models.inventory_log import InventoryLog
 from app.models.module import Module, UserModule
 from app.models.part import Part
 from app.models.purchase import PurchaseItem, PurchaseOrder
+from app.models.returns import PurchaseReturn, PurchaseReturnItem, SaleReturn, SaleReturnItem
 from app.models.sale import SaleItem, SaleOrder
 from app.models.supplier import Supplier
 from app.models.user import User
@@ -36,8 +37,12 @@ __all__ = [
     "Part",
     "PurchaseItem",
     "PurchaseOrder",
+    "PurchaseReturn",
+    "PurchaseReturnItem",
     "SaleItem",
     "SaleOrder",
+    "SaleReturn",
+    "SaleReturnItem",
     "Supplier",
     "User",
     "UserModule",

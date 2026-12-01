@@ -25,6 +25,7 @@ from app.schemas.dashboard import (
     TopSupplierOut,
     TrendPointOut,
 )
+from app.services import returns as returns_service
 
 
 def _period_bounds() -> tuple[date, date, date, date]:
@@ -44,6 +45,10 @@ async def get_dashboard(db: AsyncSession) -> DashboardOut:
     month_amount, month_count = await crud_dashboard.sales_summary(
         db, start_date=month_start, end_date=month_end
     )
+    today_return, _, _ = await returns_service.sale_return_summary(db, today, today)
+    month_return, _, _ = await returns_service.sale_return_summary(db, month_start, month_end)
+    today_amount -= today_return
+    month_amount -= month_return
     top_rows = await crud_dashboard.top_selling_parts(
         db, start_date=month_start, end_date=month_end, limit=5
     )
@@ -118,6 +123,15 @@ async def get_report(
     )
     data_start, data_end = await crud_dashboard.sales_data_range(db)
     inventory_quantity, inventory_value = await crud_dashboard.inventory_summary(db)
+    sales_return_amount, sales_return_cost, returned_items = await returns_service.sale_return_summary(
+        db, start_date, end_date
+    )
+    purchase_return_amount = await returns_service.purchase_return_summary(db, start_date, end_date)
+
+    sales_amount -= sales_return_amount
+    cogs -= sales_return_cost
+    items_sold -= returned_items
+    purchase_amount -= purchase_return_amount
 
     gross_profit = money(sales_amount - cogs)
     gross_margin = money(gross_profit / sales_amount * Decimal("100")) if sales_amount else Decimal("0.00")
@@ -163,6 +177,9 @@ async def get_report(
         gross_margin=gross_margin,
         inventory_quantity=inventory_quantity,
         inventory_value=money(inventory_value),
+        sales_return_amount=money(sales_return_amount),
+        sales_return_cost=money(sales_return_cost),
+        purchase_return_amount=money(purchase_return_amount),
         top_parts=[
             ReportPartOut(
                 part_id=part_id,

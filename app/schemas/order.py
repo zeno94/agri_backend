@@ -48,6 +48,7 @@ class OrderCreateBase(BaseModel):
 
 
 class OrderItemOut(BaseModel):
+    id: int | None = None
     part_id: int
     part_name: str
     quantity: int

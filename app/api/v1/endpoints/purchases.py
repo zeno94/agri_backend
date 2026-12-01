@@ -13,8 +13,10 @@ from app.api.deps import CacheClient, CurrentBoss, CurrentUser, DbSession, requi
 from app.core import idempotency, metrics
 from app.core.exceptions import AppError
 from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut, PurchaseOrderPage
+from app.schemas.returns import PurchaseReturnCreate, PurchaseReturnOut
 from app.services import audit as audit_service
 from app.services import purchase as purchase_service
+from app.services import returns as returns_service
 
 router = APIRouter(prefix="/purchases", tags=["采购入库"], dependencies=[Depends(require_module("purchase"))])
 
@@ -127,3 +129,19 @@ async def void_purchase_order(
     current_boss: CurrentBoss,
 ) -> PurchaseOrderOut:
     return await purchase_service.void_inbound(db, cache, order_id, current_boss)
+
+
+@router.post(
+    "/{order_id}/returns",
+    response_model=PurchaseReturnOut,
+    status_code=201,
+    summary="采购退货（仅 boss）",
+)
+async def create_purchase_return(
+    order_id: int,
+    payload: PurchaseReturnCreate,
+    db: DbSession,
+    cache: CacheClient,
+    current_boss: CurrentBoss,
+) -> PurchaseReturnOut:
+    return await returns_service.create_purchase_return(db, cache, order_id, payload, current_boss)

@@ -58,6 +58,7 @@ def _to_out(order: SaleOrder) -> SaleOrderOut:
         created_at=order.created_at,
         items=[
             OrderItemOut(
+                id=item.id,
                 part_id=item.part_id,
                 part_name=item.part.name if item.part is not None else "",
                 quantity=item.quantity,

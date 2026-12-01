@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -18,17 +19,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
+from app.core.money import generate_order_no, money
 from app.core.security import hash_password
+from app.core.time import local_day_start
 from app.db.base import Base
 from app.db.module_defaults import DEFAULT_EMPLOYEE_MODULES, DEFAULT_MODULES
 from app.db.session import SessionLocal, dispose_engine, engine
 from app.models.customer import Customer
-from app.models.enums import ChangeType, UserRole
-from app.models.inventory_log import InventoryLog
+from app.models.enums import UserRole
+from app.models.inventory import InventoryAdjustment, InventoryAdjustmentItem
 from app.models.module import Module, UserModule
 from app.models.part import Part
 from app.models.supplier import Supplier
 from app.models.user import User
+from app.services import inventory as inventory_service
 
 logger = get_logger(__name__)
 
@@ -234,22 +238,50 @@ async def _ensure_part(db: AsyncSession, data: dict[str, Any], operator: User) -
     if exists is not None:
         return
 
-    part = Part(**data)
+    initial_stock = int(data.pop("stock", 0) or 0)
+    part = Part(stock=0, avg_cost=Decimal(data.get("purchase_price", 0)), **data)
     db.add(part)
     await db.flush()
-    if part.stock > 0:
+
+    if initial_stock > 0:
+        biz_date = date.today()
+        adjustment = InventoryAdjustment(
+            adjustment_no=generate_order_no("OPEN"),
+            type="opening",
+            biz_date=biz_date,
+            reason="初始化示例数据-期初库存",
+            status="posted",
+            operator_id=operator.id,
+            total_amount=Decimal("0.00"),
+        )
+        db.add(adjustment)
+        await db.flush()
+        unit_cost = money(part.purchase_price)
+        movement = await inventory_service.post_adjustment_item(
+            db,
+            part,
+            adjustment=adjustment,
+            change_qty=initial_stock,
+            unit_cost=unit_cost,
+            operator_id=operator.id,
+            occurred_at=local_day_start(biz_date),
+            remark="初始化示例数据-期初库存",
+        )
         db.add(
-            InventoryLog(
+            InventoryAdjustmentItem(
+                adjustment_id=adjustment.id,
                 part_id=part.id,
-                change_type=ChangeType.CHECK.value,
-                change_qty=part.stock,
-                before_stock=0,
-                after_stock=part.stock,
-                operator_id=operator.id,
+                change_qty=initial_stock,
+                unit_cost=unit_cost,
+                amount=money(unit_cost * initial_stock),
+                before_stock=movement.before_stock,
+                after_stock=movement.after_stock,
                 remark="初始化示例数据-期初库存",
             )
         )
-    logger.info("创建配件：%s（%s）库存 %s", part.name, part.model, part.stock)
+        adjustment.total_amount = money(unit_cost * initial_stock)
+
+    logger.info("创建配件：%s（%s）初始库存 %s", part.name, part.model, initial_stock)
 
 
 async def seed() -> None:

@@ -12,8 +12,7 @@ from fastapi.responses import JSONResponse
 from app.api.deps import CacheClient, CurrentUser, DbSession, require_module
 from app.core import idempotency, metrics
 from app.core.exceptions import AppError
-from app.schemas.common import Page
-from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut
+from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut, PurchaseOrderPage
 from app.services import audit as audit_service
 from app.services import purchase as purchase_service
 
@@ -94,7 +93,7 @@ async def create_inbound(
     return result
 
 
-@router.get("", response_model=Page[PurchaseOrderOut], summary="采购单分页查询")
+@router.get("", response_model=PurchaseOrderPage, summary="采购单分页查询")
 async def list_purchases(
     db: DbSession,
     _current_user: CurrentUser,
@@ -104,7 +103,7 @@ async def list_purchases(
     end_date: Annotated[date | None, Query(description="业务结束日期（含）")] = None,
     supplier_id: Annotated[int | None, Query(gt=0)] = None,
     keyword: Annotated[str | None, Query(max_length=32, description="采购单号关键词")] = None,
-) -> Page[PurchaseOrderOut]:
+) -> PurchaseOrderPage:
     return await purchase_service.list_inbound_orders(
         db,
         page=page,

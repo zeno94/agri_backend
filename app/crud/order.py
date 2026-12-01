@@ -32,7 +32,7 @@ async def list_purchase_orders(
     end_date: date | None = None,
     supplier_id: int | None = None,
     keyword: str | None = None,
-) -> tuple[list[PurchaseOrder], int]:
+) -> tuple[list[PurchaseOrder], int, Decimal]:
     conditions = []
     if start_date is not None:
         conditions.append(PurchaseOrder.biz_date >= start_date)
@@ -44,7 +44,13 @@ async def list_purchase_orders(
         escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         conditions.append(PurchaseOrder.order_no.like(f"%{escaped}%", escape="\\"))
 
-    total = await db.scalar(select(func.count(PurchaseOrder.id)).where(*conditions)) or 0
+    summary = await db.execute(
+        select(
+            func.count(PurchaseOrder.id),
+            func.coalesce(func.sum(PurchaseOrder.total_amount), 0),
+        ).where(*conditions)
+    )
+    total, total_amount = summary.one()
     rows = await db.scalars(
         select(PurchaseOrder)
         .where(*conditions)
@@ -53,7 +59,7 @@ async def list_purchase_orders(
         .offset((page - 1) * size)
         .limit(size)
     )
-    return list(rows.all()), int(total)
+    return list(rows.all()), int(total), Decimal(str(total_amount))
 
 
 async def list_sale_orders(

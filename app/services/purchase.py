@@ -27,9 +27,8 @@ from app.db.base import utcnow
 from app.models.enums import OrderStatus
 from app.models.purchase import PurchaseItem, PurchaseOrder
 from app.models.user import User
-from app.schemas.common import Page
 from app.schemas.order import OrderItemOut
-from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut
+from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut, PurchaseOrderPage
 from app.services import inventory as inventory_service
 from app.services.common import calc_pages
 
@@ -141,10 +140,10 @@ async def list_inbound_orders(
     end_date: date | None = None,
     supplier_id: int | None = None,
     keyword: str | None = None,
-) -> Page[PurchaseOrderOut]:
+) -> PurchaseOrderPage:
     if start_date and end_date and start_date > end_date:
         raise AppError("INVALID_DATE_RANGE", "开始日期不能晚于结束日期", 400)
-    rows, total = await crud_order.list_purchase_orders(
+    rows, total, total_amount = await crud_order.list_purchase_orders(
         db,
         page=page,
         size=size,
@@ -153,10 +152,11 @@ async def list_inbound_orders(
         supplier_id=supplier_id,
         keyword=keyword,
     )
-    return Page[PurchaseOrderOut](
+    return PurchaseOrderPage(
         items=[_to_out(order) for order in rows],
         total=total,
         page=page,
         size=size,
         pages=calc_pages(total, size),
+        total_amount=money(total_amount),
     )

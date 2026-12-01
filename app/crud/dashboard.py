@@ -5,13 +5,14 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.customer import Customer
 from app.models.enums import OrderStatus
 from app.models.part import Part
 from app.models.purchase import PurchaseOrder
+from app.models.returns import PurchaseReturn, SaleReturn, SaleReturnItem
 from app.models.sale import SaleItem, SaleOrder
 from app.models.supplier import Supplier
 
@@ -69,17 +70,142 @@ async def sales_items_summary(db: AsyncSession, *, start_date: date, end_date: d
     return int(quantity), Decimal(str(cost))
 
 
+def _sale_items_net_subquery(start_date: date, end_date: date):
+    sales = (
+        select(
+            SaleItem.part_id.label("part_id"),
+            SaleItem.quantity.label("quantity"),
+            (SaleItem.price * SaleItem.quantity).label("amount"),
+        )
+        .select_from(SaleItem)
+        .join(SaleOrder, SaleOrder.id == SaleItem.order_id)
+        .where(*_completed_sale_conditions(start_date, end_date))
+    )
+    returns = (
+        select(
+            SaleReturnItem.part_id.label("part_id"),
+            (-SaleReturnItem.quantity).label("quantity"),
+            (-SaleReturnItem.amount).label("amount"),
+        )
+        .select_from(SaleReturnItem)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .where(
+            SaleReturn.status == "posted",
+            SaleReturn.biz_date >= start_date,
+            SaleReturn.biz_date <= end_date,
+        )
+    )
+    return union_all(sales, returns).subquery()
+
+
+def _customer_net_subquery(start_date: date, end_date: date):
+    sales = (
+        select(
+            SaleOrder.customer_id.label("customer_id"),
+            SaleOrder.total_amount.label("amount"),
+            literal(1).label("order_count"),
+        )
+        .where(*_completed_sale_conditions(start_date, end_date))
+    )
+    returns = (
+        select(
+            SaleReturn.customer_id.label("customer_id"),
+            (-SaleReturn.total_amount).label("amount"),
+            literal(0).label("order_count"),
+        )
+        .where(
+            SaleReturn.status == "posted",
+            SaleReturn.biz_date >= start_date,
+            SaleReturn.biz_date <= end_date,
+        )
+    )
+    return union_all(sales, returns).subquery()
+
+
+def _supplier_net_subquery(start_date: date, end_date: date):
+    purchases = (
+        select(
+            PurchaseOrder.supplier_id.label("supplier_id"),
+            PurchaseOrder.total_amount.label("amount"),
+            literal(1).label("order_count"),
+        )
+        .where(*_completed_purchase_conditions(start_date, end_date))
+    )
+    returns = (
+        select(
+            PurchaseReturn.supplier_id.label("supplier_id"),
+            (-PurchaseReturn.total_amount).label("amount"),
+            literal(0).label("order_count"),
+        )
+        .where(
+            PurchaseReturn.status == "posted",
+            PurchaseReturn.biz_date >= start_date,
+            PurchaseReturn.biz_date <= end_date,
+        )
+    )
+    return union_all(purchases, returns).subquery()
+
+
+def _category_net_subquery(start_date: date, end_date: date):
+    category = func.coalesce(Part.category, "未分类")
+    sales = (
+        select(
+            category.label("category"),
+            SaleItem.quantity.label("quantity"),
+            (SaleItem.price * SaleItem.quantity).label("amount"),
+        )
+        .select_from(SaleItem)
+        .join(SaleOrder, SaleOrder.id == SaleItem.order_id)
+        .join(Part, Part.id == SaleItem.part_id)
+        .where(*_completed_sale_conditions(start_date, end_date))
+    )
+    returns = (
+        select(
+            category.label("category"),
+            (-SaleReturnItem.quantity).label("quantity"),
+            (-SaleReturnItem.amount).label("amount"),
+        )
+        .select_from(SaleReturnItem)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .join(Part, Part.id == SaleReturnItem.part_id)
+        .where(
+            SaleReturn.status == "posted",
+            SaleReturn.biz_date >= start_date,
+            SaleReturn.biz_date <= end_date,
+        )
+    )
+    return union_all(sales, returns).subquery()
+
+
+def _trend_net_subquery(start_date: date, end_date: date):
+    sales = select(
+        SaleOrder.biz_date.label("period"),
+        SaleOrder.total_amount.label("amount"),
+        literal(1).label("order_count"),
+    ).where(*_completed_sale_conditions(start_date, end_date))
+    returns = select(
+        SaleReturn.biz_date.label("period"),
+        (-SaleReturn.total_amount).label("amount"),
+        literal(0).label("order_count"),
+    ).where(
+        SaleReturn.status == "posted",
+        SaleReturn.biz_date >= start_date,
+        SaleReturn.biz_date <= end_date,
+    )
+    return union_all(sales, returns).subquery()
+
+
 async def top_selling_parts(
     db: AsyncSession, *, start_date: date, end_date: date, limit: int = 5
 ) -> list[tuple[int, str, int]]:
-    """指定区间内销量 Top N 配件：[(part_id, part_name, quantity), ...]。"""
-    total_quantity = func.sum(SaleItem.quantity)
+    """指定区间内净销量 Top N 配件（扣除销售退货）。"""
+    net = _sale_items_net_subquery(start_date, end_date)
+    total_quantity = func.sum(net.c.quantity)
     stmt = (
         select(Part.id, Part.name, total_quantity.label("total_quantity"))
-        .join(SaleItem, SaleItem.part_id == Part.id)
-        .join(SaleOrder, SaleOrder.id == SaleItem.order_id)
-        .where(*_completed_sale_conditions(start_date, end_date))
+        .join(net, net.c.part_id == Part.id)
         .group_by(Part.id, Part.name)
+        .having(total_quantity > 0)
         .order_by(total_quantity.desc(), Part.id.asc())
         .limit(limit)
     )
@@ -90,15 +216,15 @@ async def top_selling_parts(
 async def top_selling_parts_report(
     db: AsyncSession, *, start_date: date, end_date: date, limit: int = 5
 ) -> list[tuple[int, str, int, Decimal]]:
-    """按销售额排序的配件 Top N：[(id, name, quantity, amount), ...]。"""
-    quantity = func.sum(SaleItem.quantity)
-    amount = func.sum(SaleItem.price * SaleItem.quantity)
+    """按净销售额排序的配件 Top N（扣除销售退货）。"""
+    net = _sale_items_net_subquery(start_date, end_date)
+    quantity = func.sum(net.c.quantity)
+    amount = func.sum(net.c.amount)
     stmt = (
         select(Part.id, Part.name, quantity.label("quantity"), amount.label("amount"))
-        .join(SaleItem, SaleItem.part_id == Part.id)
-        .join(SaleOrder, SaleOrder.id == SaleItem.order_id)
-        .where(*_completed_sale_conditions(start_date, end_date))
+        .join(net, net.c.part_id == Part.id)
         .group_by(Part.id, Part.name)
+        .having(amount > 0)
         .order_by(amount.desc(), Part.id.asc())
         .limit(limit)
     )
@@ -109,20 +235,15 @@ async def top_selling_parts_report(
 async def top_customers(
     db: AsyncSession, *, start_date: date, end_date: date, limit: int = 5
 ) -> list[tuple[int, str, Decimal, int]]:
-    """销售额 Top N 客户：[(customer_id, name, amount, order_count), ...]。"""
-    amount = func.sum(SaleOrder.total_amount)
-    order_count = func.count(SaleOrder.id)
+    """净销售额 Top N 客户（扣除销售退货）。"""
+    net = _customer_net_subquery(start_date, end_date)
+    amount = func.sum(net.c.amount)
+    order_count = func.sum(net.c.order_count)
     stmt = (
-        select(
-            Customer.id,
-            Customer.name,
-            amount.label("amount"),
-            order_count.label("order_count"),
-        )
-        .select_from(SaleOrder)
-        .join(Customer, Customer.id == SaleOrder.customer_id)
-        .where(*_completed_sale_conditions(start_date, end_date))
+        select(Customer.id, Customer.name, amount.label("amount"), order_count.label("order_count"))
+        .join(net, net.c.customer_id == Customer.id)
         .group_by(Customer.id, Customer.name)
+        .having(amount > 0)
         .order_by(amount.desc(), Customer.id.asc())
         .limit(limit)
     )
@@ -133,20 +254,15 @@ async def top_customers(
 async def top_suppliers(
     db: AsyncSession, *, start_date: date, end_date: date, limit: int = 5
 ) -> list[tuple[int, str, Decimal, int]]:
-    """采购额 Top N 供应商：[(supplier_id, name, amount, order_count), ...]。"""
-    amount = func.sum(PurchaseOrder.total_amount)
-    order_count = func.count(PurchaseOrder.id)
+    """净采购额 Top N 供应商（扣除采购退货）。"""
+    net = _supplier_net_subquery(start_date, end_date)
+    amount = func.sum(net.c.amount)
+    order_count = func.sum(net.c.order_count)
     stmt = (
-        select(
-            Supplier.id,
-            Supplier.name,
-            amount.label("amount"),
-            order_count.label("order_count"),
-        )
-        .select_from(PurchaseOrder)
-        .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
-        .where(*_completed_purchase_conditions(start_date, end_date))
+        select(Supplier.id, Supplier.name, amount.label("amount"), order_count.label("order_count"))
+        .join(net, net.c.supplier_id == Supplier.id)
         .group_by(Supplier.id, Supplier.name)
+        .having(amount > 0)
         .order_by(amount.desc(), Supplier.id.asc())
         .limit(limit)
     )
@@ -157,17 +273,14 @@ async def top_suppliers(
 async def category_breakdown(
     db: AsyncSession, *, start_date: date, end_date: date, limit: int = 10
 ) -> list[tuple[str, int, Decimal]]:
-    """分类销售：[(category, quantity, amount), ...]。"""
-    category = func.coalesce(Part.category, "未分类")
-    quantity = func.sum(SaleItem.quantity)
-    amount = func.sum(SaleItem.price * SaleItem.quantity)
+    """分类净销售：[(category, quantity, amount), ...]（扣除销售退货）。"""
+    net = _category_net_subquery(start_date, end_date)
+    quantity = func.sum(net.c.quantity)
+    amount = func.sum(net.c.amount)
     stmt = (
-        select(category.label("category"), quantity.label("quantity"), amount.label("amount"))
-        .select_from(SaleItem)
-        .join(SaleOrder, SaleOrder.id == SaleItem.order_id)
-        .join(Part, Part.id == SaleItem.part_id)
-        .where(*_completed_sale_conditions(start_date, end_date))
-        .group_by(category)
+        select(net.c.category, quantity.label("quantity"), amount.label("amount"))
+        .group_by(net.c.category)
+        .having(amount > 0)
         .order_by(amount.desc())
         .limit(limit)
     )
@@ -176,15 +289,14 @@ async def category_breakdown(
 
 
 async def sales_trend(db: AsyncSession, *, start_date: date, end_date: date) -> list[tuple[str, Decimal, int]]:
-    """按业务时区自然日聚合销售趋势：[(YYYY-MM-DD, amount, count), ...]。"""
-    period = SaleOrder.biz_date
-    amount = func.sum(SaleOrder.total_amount)
-    order_count = func.count(SaleOrder.id)
+    """按业务日期聚合净销售趋势：[(YYYY-MM-DD, amount, count), ...]。"""
+    net = _trend_net_subquery(start_date, end_date)
+    amount = func.sum(net.c.amount)
+    order_count = func.sum(net.c.order_count)
     stmt = (
-        select(period.label("period"), amount.label("amount"), order_count.label("count"))
-        .where(*_completed_sale_conditions(start_date, end_date))
-        .group_by(period)
-        .order_by(period)
+        select(net.c.period, amount.label("amount"), order_count.label("count"))
+        .group_by(net.c.period)
+        .order_by(net.c.period)
     )
     rows = (await db.execute(stmt)).all()
     return [(str(row[0])[:10], Decimal(str(row[1] or 0)), int(row[2] or 0)) for row in rows]

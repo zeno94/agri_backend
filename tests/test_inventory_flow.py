@@ -417,6 +417,16 @@ async def test_partial_sale_return_restores_stock_and_cost(client, seed_data, bo
     assert over.status_code == 400
     assert over.json()["code"] == "RETURN_QUANTITY_EXCEEDED"
 
+    records = await client.get(
+        "/api/v1/inventory/returns",
+        params={"kind": "sale"},
+        headers=boss_headers,
+    )
+    assert records.status_code == 200, records.text
+    assert records.json()["total"] == 1
+    assert records.json()["items"][0]["return_no"] == body["return_no"]
+    assert records.json()["items"][0]["item_count"] == 1
+
 
 async def test_partial_purchase_return_removes_stock(client, seed_data, boss_headers):
     created = await client.post(

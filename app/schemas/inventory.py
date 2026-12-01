@@ -88,3 +88,18 @@ class InventoryAdjustmentOut(BaseModel):
     remark: str | None = None
     created_at: UTCDateTime
     items: list[InventoryAdjustmentItemOut]
+
+
+class ReturnRecordOut(BaseModel):
+    """库存管理页的退货记录（销售退货 / 采购退货统一展示）。"""
+
+    kind: str
+    id: int
+    return_no: str
+    order_no: str
+    partner_name: str
+    biz_date: date
+    total_amount: Decimal
+    item_count: int
+    operator_name: str
+    created_at: UTCDateTime

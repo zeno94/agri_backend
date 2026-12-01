@@ -162,3 +162,8 @@ async def test_dashboard_report_nets_partial_return(client, seed_data, boss_head
     assert Decimal(body["sales_return_amount"]) == Decimal("25.00")
     assert Decimal(body["sales_return_cost"]) == Decimal("12.50")
     assert Decimal(body["gross_profit"]) == Decimal("37.50")
+    assert body["top_parts"][0]["quantity"] == 3
+    assert Decimal(body["top_parts"][0]["amount"]) == Decimal("75.00")
+    assert Decimal(body["top_customers"][0]["amount"]) == Decimal("75.00")
+    assert sum(Decimal(item["amount"]) for item in body["category_breakdown"]) == Decimal("75.00")
+    assert body["trend"] == [{"period": today, "sales_amount": "75.00", "order_count": 1}]

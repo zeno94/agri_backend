@@ -15,9 +15,11 @@ from app.schemas.inventory import (
     InventoryAdjustmentOut,
     InventoryLogOut,
     InventoryMovementOut,
+    ReturnRecordOut,
 )
 from app.services import adjustment as adjustment_service
 from app.services import inventory as inventory_service
+from app.services import returns as returns_service
 
 router = APIRouter(prefix="/inventory", tags=["库存流水"])
 
@@ -128,3 +130,37 @@ async def create_inventory_adjustment(
     current_boss: CurrentBoss,
 ) -> InventoryAdjustmentOut:
     return await adjustment_service.create_adjustment(db, payload, current_boss)
+
+
+@router.get(
+    "/returns",
+    response_model=Page[ReturnRecordOut],
+    summary="退货记录（销售退货 + 采购退货）",
+    dependencies=[Depends(require_any_module(["parts", "warning"]))],
+)
+async def list_return_records(
+    db: DbSession,
+    _current_user: CurrentUser,
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+    size: Annotated[int, Query(ge=1, le=100)] = 20,
+    kind: Annotated[str | None, Query(description="sale / purchase")] = None,
+    start_date: Annotated[date | None, Query(description="业务开始日期（含）")] = None,
+    end_date: Annotated[date | None, Query(description="业务结束日期（含）")] = None,
+) -> Page[ReturnRecordOut]:
+    from app.services.common import calc_pages
+
+    items, total = await returns_service.list_returns(
+        db,
+        page=page,
+        size=size,
+        kind=kind,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    return Page[ReturnRecordOut](
+        items=items,
+        total=total,
+        page=page,
+        size=size,
+        pages=calc_pages(total, size),
+    )

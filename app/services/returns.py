@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from redis.asyncio import Redis
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -16,6 +16,7 @@ from app.core.money import generate_order_no, money
 from app.core.time import local_day_start, to_local_date
 from app.crud import part as crud_part
 from app.db.base import utcnow
+from app.models.customer import Customer
 from app.models.enums import MovementSource, OrderStatus
 from app.models.purchase import PurchaseItem, PurchaseOrder
 from app.models.returns import (
@@ -25,7 +26,9 @@ from app.models.returns import (
     SaleReturnItem,
 )
 from app.models.sale import SaleItem, SaleOrder
+from app.models.supplier import Supplier
 from app.models.user import User
+from app.schemas.inventory import ReturnRecordOut
 from app.schemas.returns import (
     PurchaseReturnCreate,
     PurchaseReturnItemOut,
@@ -393,3 +396,106 @@ async def purchase_return_summary(db: AsyncSession, start_date: date, end_date: 
     )
     amount = await db.scalar(stmt)
     return Decimal(str(amount or 0))
+
+
+async def list_returns(
+    db: AsyncSession,
+    *,
+    page: int,
+    size: int,
+    kind: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> tuple[list[ReturnRecordOut], int]:
+    """销售退货 + 采购退货统一分页，供库存管理页使用。"""
+    sale_stmt = (
+        select(
+            literal("sale").label("kind"),
+            SaleReturn.id.label("id"),
+            SaleReturn.return_no.label("return_no"),
+            SaleOrder.order_no.label("order_no"),
+            Customer.name.label("partner_name"),
+            SaleReturn.biz_date.label("biz_date"),
+            SaleReturn.total_amount.label("total_amount"),
+            func.count(SaleReturnItem.id).label("item_count"),
+            User.username.label("operator_name"),
+            SaleReturn.created_at.label("created_at"),
+        )
+        .select_from(SaleReturn)
+        .outerjoin(SaleOrder, SaleOrder.id == SaleReturn.sale_order_id)
+        .outerjoin(Customer, Customer.id == SaleReturn.customer_id)
+        .outerjoin(SaleReturnItem, SaleReturnItem.return_id == SaleReturn.id)
+        .outerjoin(User, User.id == SaleReturn.operator_id)
+        .group_by(
+            SaleReturn.id,
+            SaleReturn.return_no,
+            SaleOrder.order_no,
+            Customer.name,
+            SaleReturn.biz_date,
+            SaleReturn.total_amount,
+            User.username,
+            SaleReturn.created_at,
+        )
+    )
+    purchase_stmt = (
+        select(
+            literal("purchase").label("kind"),
+            PurchaseReturn.id.label("id"),
+            PurchaseReturn.return_no.label("return_no"),
+            PurchaseOrder.order_no.label("order_no"),
+            Supplier.name.label("partner_name"),
+            PurchaseReturn.biz_date.label("biz_date"),
+            PurchaseReturn.total_amount.label("total_amount"),
+            func.count(PurchaseReturnItem.id).label("item_count"),
+            User.username.label("operator_name"),
+            PurchaseReturn.created_at.label("created_at"),
+        )
+        .select_from(PurchaseReturn)
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == PurchaseReturn.purchase_order_id)
+        .outerjoin(Supplier, Supplier.id == PurchaseReturn.supplier_id)
+        .outerjoin(PurchaseReturnItem, PurchaseReturnItem.return_id == PurchaseReturn.id)
+        .outerjoin(User, User.id == PurchaseReturn.operator_id)
+        .group_by(
+            PurchaseReturn.id,
+            PurchaseReturn.return_no,
+            PurchaseOrder.order_no,
+            Supplier.name,
+            PurchaseReturn.biz_date,
+            PurchaseReturn.total_amount,
+            User.username,
+            PurchaseReturn.created_at,
+        )
+    )
+    union = union_all(sale_stmt, purchase_stmt).subquery()
+    conditions = []
+    if kind in {"sale", "purchase"}:
+        conditions.append(union.c.kind == kind)
+    if start_date is not None:
+        conditions.append(union.c.biz_date >= start_date)
+    if end_date is not None:
+        conditions.append(union.c.biz_date <= end_date)
+
+    total = await db.scalar(select(func.count()).select_from(union).where(*conditions)) or 0
+    rows = await db.execute(
+        select(union)
+        .where(*conditions)
+        .order_by(union.c.biz_date.desc(), union.c.created_at.desc(), union.c.id.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+    )
+    items = [
+        ReturnRecordOut(
+            kind=str(row.kind),
+            id=int(row.id),
+            return_no=str(row.return_no),
+            order_no=str(row.order_no or ""),
+            partner_name=str(row.partner_name or ""),
+            biz_date=row.biz_date,
+            total_amount=money(row.total_amount),
+            item_count=int(row.item_count or 0),
+            operator_name=str(row.operator_name or ""),
+            created_at=row.created_at,
+        )
+        for row in rows.all()
+    ]
+    return items, int(total)

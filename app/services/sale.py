@@ -16,24 +16,28 @@ from datetime import date
 from decimal import Decimal
 
 from redis.asyncio import Redis
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.cache import invalidate_parts_cache
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.money import generate_order_no, money
-from app.core.time import local_day_end_exclusive, local_day_start
+from app.core.time import local_day_start, to_local_date
 from app.crud import customer as crud_customer
 from app.crud import order as crud_order
 from app.crud import part as crud_part
-from app.models.enums import ChangeType, OrderStatus, UserRole
-from app.models.inventory_log import InventoryLog
+from app.db.base import utcnow
+from app.models.enums import MovementSource, OrderStatus, UserRole
 from app.models.sale import SaleItem, SaleOrder
 from app.models.user import User
 from app.schemas.order import OrderItemOut
 from app.schemas.sale import SaleOrderCreate, SaleOrderOut, SaleOrderPage
+from app.services import inventory as inventory_service
 from app.services.common import calc_pages
 from app.services.customer import customer_display_name as build_customer_display_name
+from app.services.inventory import weighted_average_cost
 
 logger = get_logger(__name__)
 
@@ -49,14 +53,17 @@ def _to_out(order: SaleOrder) -> SaleOrderOut:
         status=OrderStatus(order.status),
         operator_id=order.operator_id,
         operator_name=order.operator.username if order.operator is not None else "",
+        biz_date=order.biz_date,
         remark=order.remark,
         created_at=order.created_at,
         items=[
             OrderItemOut(
+                id=item.id,
                 part_id=item.part_id,
                 part_name=item.part.name if item.part is not None else "",
                 quantity=item.quantity,
                 price=item.price,
+                cost_price=item.cost_price,
                 amount=money(item.price * item.quantity),
             )
             for item in order.items
@@ -115,11 +122,13 @@ async def create_outbound(
             )
 
         # 3) 校验通过后创建单据并统一扣减库存
+        biz_date = payload.biz_date or to_local_date(utcnow())
         order = SaleOrder(
             order_no=generate_order_no("SO"),
             customer_id=customer.id,
             operator_id=operator.id,
             total_amount=Decimal("0.00"),
+            biz_date=biz_date,
             status=OrderStatus.COMPLETED.value,
             remark=payload.remark,
         )
@@ -130,8 +139,16 @@ async def create_outbound(
         for item in payload.items:
             part = parts[item.part_id]
             unit_price = money(item.price if item.price is not None else part.sale_price)
-            before_stock = part.stock
-            part.stock = before_stock - item.quantity
+            cost_price, _ = await inventory_service.issue_sale(
+                db,
+                part,
+                quantity=item.quantity,
+                source_id=order.id,
+                source_no=order.order_no,
+                operator_id=operator.id,
+                occurred_at=local_day_start(biz_date),
+                remark=f"销售出库 {order.order_no}",
+            )
 
             db.add(
                 SaleItem(
@@ -139,17 +156,7 @@ async def create_outbound(
                     part_id=part.id,
                     quantity=item.quantity,
                     price=unit_price,
-                )
-            )
-            db.add(
-                InventoryLog(
-                    part_id=part.id,
-                    change_type=ChangeType.OUT.value,
-                    change_qty=-item.quantity,
-                    before_stock=before_stock,
-                    after_stock=part.stock,
-                    operator_id=operator.id,
-                    remark=f"销售出库 {order.order_no}",
+                    cost_price=cost_price,
                 )
             )
             total_amount += unit_price * item.quantity
@@ -187,8 +194,8 @@ async def list_outbound_orders(
         db,
         page=page,
         size=size,
-        start=local_day_start(start_date) if start_date else None,
-        end=local_day_end_exclusive(end_date) if end_date else None,
+        start_date=start_date,
+        end_date=end_date,
         customer_id=customer_id,
         keyword=keyword,
     )
@@ -200,3 +207,62 @@ async def list_outbound_orders(
         pages=calc_pages(total, size),
         total_amount=money(total_amount),
     )
+
+
+async def void_outbound(
+    db: AsyncSession,
+    redis: Redis | None,
+    order_id: int,
+    operator: User,
+) -> SaleOrderOut:
+    """整单作废销售出库：库存加回、成本冲回、单据置为 voided。
+
+    只处理整单作废；部分退货需要单独退货单，不能直接用这个接口。
+    """
+    order = await db.scalar(
+        select(SaleOrder)
+        .where(SaleOrder.id == order_id)
+        .options(selectinload(SaleOrder.items))
+        .with_for_update()
+    )
+    if order is None:
+        raise AppError("ORDER_NOT_FOUND", "销售单不存在", 404)
+    if order.status == OrderStatus.VOIDED.value:
+        raise AppError("ORDER_ALREADY_VOIDED", "销售单已作废", 409)
+    if order.status != OrderStatus.COMPLETED.value:
+        raise AppError("ORDER_NOT_VOIDABLE", "只有已完成的销售单可以作废", 409)
+
+    try:
+        parts = await crud_part.lock_parts_by_ids(db, [item.part_id for item in order.items])
+        missing = sorted({item.part_id for item in order.items} - parts.keys())
+        if missing:
+            raise AppError("PART_NOT_FOUND", "部分配件不存在", 404, detail={"part_ids": missing})
+
+        occurred_at = local_day_start(order.biz_date) if order.biz_date else utcnow()
+        for item in order.items:
+            part = parts[item.part_id]
+            cost = money(item.cost_price)
+            part.avg_cost = weighted_average_cost(part.stock, part.avg_cost, item.quantity, cost)
+            await inventory_service.post_movement(
+                db,
+                part,
+                change_qty=item.quantity,
+                unit_cost=cost,
+                source_type=MovementSource.SALE_RETURN.value,
+                source_id=order.id,
+                source_no=order.order_no,
+                operator_id=operator.id,
+                occurred_at=occurred_at,
+                remark=f"作废销售单 {order.order_no}",
+            )
+        order.status = OrderStatus.VOIDED.value
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+    await invalidate_parts_cache(redis)
+    detail = await crud_order.get_sale_detail(db, order_id)
+    if detail is None:  # pragma: no cover
+        raise AppError("ORDER_NOT_FOUND", "销售单作废后查询失败", 500)
+    return _to_out(detail)

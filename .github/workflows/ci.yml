@@ -19,4 +19,4 @@ jobs:
       - name: Lint (Ruff)
         run: ruff check .
       - name: Tests (pytest)
-        run: pytest
+        run: python -m pytest

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
@@ -29,6 +30,7 @@ class OrderCreateBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, populate_by_name=True)
 
     items: list[OrderItemIn] = Field(..., min_length=1, max_length=100, description="单据明细，至少一条")
+    biz_date: date | None = Field(default=None, description="业务日期（不传默认业务时区今天）")
     remark: str | None = Field(default=None, max_length=255, description="备注")
 
     @model_validator(mode="after")
@@ -46,10 +48,12 @@ class OrderCreateBase(BaseModel):
 
 
 class OrderItemOut(BaseModel):
+    id: int | None = None
     part_id: int
     part_name: str
     quantity: int
     price: Decimal
+    cost_price: Decimal | None = None
     amount: Decimal = Field(..., description="小计金额 = price * quantity")
 
 
@@ -60,6 +64,7 @@ class OrderOutBase(BaseModel):
     status: OrderStatus
     operator_id: int
     operator_name: str
+    biz_date: date | None = None
     remark: str | None = None
     created_at: UTCDateTime
     items: list[OrderItemOut]

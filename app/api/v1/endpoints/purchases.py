@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
-from app.api.deps import CacheClient, CurrentUser, DbSession, require_module
+from app.api.deps import CacheClient, CurrentBoss, CurrentUser, DbSession, require_module
 from app.core import idempotency, metrics
 from app.core.exceptions import AppError
-from app.schemas.common import Page
-from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut
+from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut, PurchaseOrderPage
+from app.schemas.returns import PurchaseReturnCreate, PurchaseReturnOut
 from app.services import audit as audit_service
 from app.services import purchase as purchase_service
+from app.services import returns as returns_service
 
 router = APIRouter(prefix="/purchases", tags=["采购入库"], dependencies=[Depends(require_module("purchase"))])
 
@@ -93,11 +95,53 @@ async def create_inbound(
     return result
 
 
-@router.get("", response_model=Page[PurchaseOrderOut], summary="采购单分页查询")
+@router.get("", response_model=PurchaseOrderPage, summary="采购单分页查询")
 async def list_purchases(
     db: DbSession,
     _current_user: CurrentUser,
     page: Annotated[int, Query(ge=1, le=10_000)] = 1,
     size: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> Page[PurchaseOrderOut]:
-    return await purchase_service.list_inbound_orders(db, page=page, size=size)
+    start_date: Annotated[date | None, Query(description="业务开始日期（含）")] = None,
+    end_date: Annotated[date | None, Query(description="业务结束日期（含）")] = None,
+    supplier_id: Annotated[int | None, Query(gt=0)] = None,
+    keyword: Annotated[str | None, Query(max_length=32, description="采购单号关键词")] = None,
+) -> PurchaseOrderPage:
+    return await purchase_service.list_inbound_orders(
+        db,
+        page=page,
+        size=size,
+        start_date=start_date,
+        end_date=end_date,
+        supplier_id=supplier_id,
+        keyword=keyword.strip() if keyword else None,
+    )
+
+
+@router.post(
+    "/{order_id}/void",
+    response_model=PurchaseOrderOut,
+    summary="整单作废采购入库（仅 boss）",
+)
+async def void_purchase_order(
+    order_id: int,
+    db: DbSession,
+    cache: CacheClient,
+    current_boss: CurrentBoss,
+) -> PurchaseOrderOut:
+    return await purchase_service.void_inbound(db, cache, order_id, current_boss)
+
+
+@router.post(
+    "/{order_id}/returns",
+    response_model=PurchaseReturnOut,
+    status_code=201,
+    summary="采购退货（仅 boss）",
+)
+async def create_purchase_return(
+    order_id: int,
+    payload: PurchaseReturnCreate,
+    db: DbSession,
+    cache: CacheClient,
+    current_boss: CurrentBoss,
+) -> PurchaseReturnOut:
+    return await returns_service.create_purchase_return(db, cache, order_id, payload, current_boss)

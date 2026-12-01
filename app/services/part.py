@@ -22,8 +22,6 @@ from app.core.cache import (
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.crud import part as crud_part
-from app.models.enums import ChangeType
-from app.models.inventory_log import InventoryLog
 from app.models.user import User
 from app.schemas.common import Page
 from app.schemas.part import PartCreate, PartOut, PartUpdate, PartWarningOut
@@ -82,21 +80,11 @@ async def create_part(
     payload: PartCreate,
     operator: User,
 ) -> PartOut:
-    """新增配件。初始库存 > 0 时写入期初盘点流水，保证库存来源可追溯。"""
+    """新增配件。库存固定为 0，期初/盘盈必须走库存调整单。"""
     try:
-        part = await crud_part.create_part(db, payload.model_dump())
-        if part.stock > 0:
-            db.add(
-                InventoryLog(
-                    part_id=part.id,
-                    change_type=ChangeType.CHECK.value,
-                    change_qty=part.stock,
-                    before_stock=0,
-                    after_stock=part.stock,
-                    operator_id=operator.id,
-                    remark="新增配件-期初库存",
-                )
-            )
+        values = payload.model_dump()
+        values.pop("stock", None)
+        part = await crud_part.create_part(db, values)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -114,33 +102,13 @@ async def update_part(
     payload: PartUpdate,
     operator: User,
 ) -> PartOut:
-    """修改配件资料。
-
-    stock 属于敏感字段：只允许通过本接口调整，且每次变化都会生成 check 类型的
-    库存流水，避免出现「库存凭空变化」的黑账。
-    """
+    """修改配件资料；库存只能通过采购/销售/库存调整单变化。"""
     part = await crud_part.get_by_id(db, part_id)
     if part is None:
         raise AppError("PART_NOT_FOUND", "配件不存在", 404)
 
     values = payload.model_dump(exclude_unset=True)
-    new_stock = values.pop("stock", None)
-
     try:
-        if new_stock is not None and new_stock != part.stock:
-            before_stock = part.stock
-            part.stock = new_stock
-            db.add(
-                InventoryLog(
-                    part_id=part.id,
-                    change_type=ChangeType.CHECK.value,
-                    change_qty=new_stock - before_stock,
-                    before_stock=before_stock,
-                    after_stock=new_stock,
-                    operator_id=operator.id,
-                    remark=f"库存盘点调整（{before_stock} -> {new_stock}）",
-                )
-            )
         if values:
             await crud_part.apply_update(db, part, values)
         await db.commit()

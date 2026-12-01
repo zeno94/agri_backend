@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Index, Integer, Numeric, String
+from sqlalchemy import Boolean, CheckConstraint, Index, Integer, Numeric, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, big_int_pk
@@ -16,6 +16,7 @@ class Part(TimestampMixin, Base):
         CheckConstraint("stock >= 0", name="stock_non_negative"),
         CheckConstraint("safe_stock >= 0", name="safe_stock_non_negative"),
         CheckConstraint("purchase_price >= 0", name="purchase_price_non_negative"),
+        CheckConstraint("avg_cost >= 0", name="avg_cost_non_negative"),
         CheckConstraint("sale_price >= 0", name="sale_price_non_negative"),
         Index("ix_parts_name", "name"),
         Index("ix_parts_category", "category"),
@@ -32,10 +33,16 @@ class Part(TimestampMixin, Base):
     safe_stock: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="安全库存")
 
     purchase_price: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default="0.00", comment="采购参考价"
+        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default="0.00", comment="最近采购价/参考进货价"
+    )
+    avg_cost: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default="0.00", comment="移动加权平均成本"
     )
     sale_price: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default="0.00", comment="销售参考价"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("1"), comment="是否启用"
     )
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用

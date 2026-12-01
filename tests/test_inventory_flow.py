@@ -19,7 +19,6 @@ async def _create_simple_part(client, headers, name: str, stock: int, safe_stock
             "model": f"{name}-M",
             "category": "测试分类",
             "brand": "测试品牌",
-            "stock": stock,
             "safe_stock": safe_stock,
             "purchase_price": "10.00",
             "sale_price": "20.00",
@@ -27,7 +26,20 @@ async def _create_simple_part(client, headers, name: str, stock: int, safe_stock
         headers=headers,
     )
     assert response.status_code == 201, response.text
-    return response.json()["id"]
+    part_id = response.json()["id"]
+    if stock > 0:
+        adjusted = await client.post(
+            "/api/v1/inventory/adjustments",
+            json={
+                "type": "opening",
+                "biz_date": "2026-12-01",
+                "reason": "测试期初",
+                "items": [{"part_id": part_id, "change_qty": stock, "unit_cost": "10.00"}],
+            },
+            headers=headers,
+        )
+        assert adjusted.status_code == 201, adjusted.text
+    return part_id
 
 
 async def test_purchase_inbound_increases_stock_and_writes_log(client, seed_data, boss_headers):
@@ -54,18 +66,20 @@ async def test_purchase_inbound_increases_stock_and_writes_log(client, seed_data
     part = await _get_part(client, seed_data["part_id"], boss_headers)
     assert part["stock"] == 15
 
-    logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"part_id": seed_data["part_id"], "change_type": "in"},
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "purchase"},
         headers=boss_headers,
     )
-    assert logs.status_code == 200
-    assert logs.json()["total"] == 1
-    log = logs.json()["items"][0]
-    assert log["change_qty"] == 5
-    assert log["before_stock"] == 10
-    assert log["after_stock"] == 15
-    assert log["operator_name"] == "boss"
+    assert movements.status_code == 200
+    assert movements.json()["total"] == 1
+    movement = movements.json()["items"][0]
+    assert movement["change_qty"] == 5
+    assert movement["before_stock"] == 10
+    assert movement["after_stock"] == 15
+    assert movement["operator_name"] == "boss"
+    assert movement["source_type"] == "purchase"
+    assert movement["source_no"] == order["order_no"]
 
     order_list = await client.get("/api/v1/purchases", headers=boss_headers)
     assert order_list.json()["total"] == 1
@@ -127,15 +141,17 @@ async def test_sale_outbound_deducts_stock_and_writes_log(client, seed_data, bos
     part = await _get_part(client, seed_data["part_id"], boss_headers)
     assert part["stock"] == 6
 
-    logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"part_id": seed_data["part_id"], "change_type": "out"},
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "sale"},
         headers=boss_headers,
     )
-    log = logs.json()["items"][0]
-    assert log["change_qty"] == -4
-    assert log["before_stock"] == 10
-    assert log["after_stock"] == 6
+    movement = movements.json()["items"][0]
+    assert movement["change_qty"] == -4
+    assert movement["before_stock"] == 10
+    assert movement["after_stock"] == 6
+    assert movement["unit_cost"] == "12.50"
+    assert Decimal(order["items"][0]["cost_price"]) == Decimal("12.50")
 
 
 async def test_sale_outbound_rejects_oversell_and_rolls_back(client, seed_data, boss_headers):
@@ -162,12 +178,12 @@ async def test_sale_outbound_rejects_oversell_and_rolls_back(client, seed_data, 
     sales = await client.get("/api/v1/sales", headers=boss_headers)
     assert sales.json()["total"] == 0
 
-    out_logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"change_type": "out"},
+    out_movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"source_type": "sale"},
         headers=boss_headers,
     )
-    assert out_logs.json()["total"] == 0
+    assert out_movements.json()["total"] == 0
 
 
 async def test_multi_item_sale_is_atomic_when_one_item_is_short(client, seed_data, boss_headers):
@@ -197,12 +213,12 @@ async def test_multi_item_sale_is_atomic_when_one_item_is_short(client, seed_dat
     sales = await client.get("/api/v1/sales", headers=boss_headers)
     assert sales.json()["total"] == 0
 
-    out_logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"change_type": "out"},
+    out_movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"source_type": "sale"},
         headers=boss_headers,
     )
-    assert out_logs.json()["total"] == 0
+    assert out_movements.json()["total"] == 0
 
 
 async def test_sale_rejects_duplicate_parts(client, seed_data, boss_headers):
@@ -279,3 +295,163 @@ async def test_sale_outbound_supports_three_items(client, seed_data, boss_header
     assert body["customer_name"] == "王建军"
     assert body["customer_display_name"] == "王建军（开封市杞县邢口镇冷屯村）"
     assert Decimal(body["total_amount"]) == Decimal("25.00") + Decimal("136.00") + Decimal("60.00")
+
+
+async def test_void_sale_order_restores_stock_and_cost(client, seed_data, boss_headers):
+    created = await client.post(
+        "/api/v1/sales/outbound",
+        json={
+            "customer_id": seed_data["customer_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 4}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+
+    voided = await client.post(f"/api/v1/sales/{order['id']}/void", headers=boss_headers)
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+
+    part = await _get_part(client, seed_data["part_id"], boss_headers)
+    assert part["stock"] == 10
+
+    returns = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "sale_return"},
+        headers=boss_headers,
+    )
+    assert returns.json()["total"] == 1
+    assert returns.json()["items"][0]["change_qty"] == 4
+    assert returns.json()["items"][0]["source_no"] == order["order_no"]
+
+    sales = await client.get("/api/v1/sales", headers=boss_headers)
+    assert sales.json()["total"] == 1
+    assert Decimal(sales.json()["total_amount"]) == Decimal("0.00")
+    assert sales.json()["items"][0]["status"] == "voided"
+
+
+async def test_void_purchase_order_removes_stock_and_purchase_amount(client, seed_data, boss_headers):
+    created = await client.post(
+        "/api/v1/purchases/inbound",
+        json={
+            "supplier_id": seed_data["supplier_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 5, "price": "13.00"}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+
+    voided = await client.post(f"/api/v1/purchases/{order['id']}/void", headers=boss_headers)
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+
+    part = await _get_part(client, seed_data["part_id"], boss_headers)
+    assert part["stock"] == 10
+
+    returns = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "purchase_return"},
+        headers=boss_headers,
+    )
+    assert returns.json()["total"] == 1
+    assert returns.json()["items"][0]["change_qty"] == -5
+
+    purchases = await client.get("/api/v1/purchases", headers=boss_headers)
+    assert purchases.json()["total"] == 1
+    assert Decimal(purchases.json()["total_amount"]) == Decimal("0.00")
+    assert purchases.json()["items"][0]["status"] == "voided"
+
+
+async def test_partial_sale_return_restores_stock_and_cost(client, seed_data, boss_headers):
+    created = await client.post(
+        "/api/v1/sales/outbound",
+        json={
+            "customer_id": seed_data["customer_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 4}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+    sale_item_id = order["items"][0]["id"]
+
+    returned = await client.post(
+        f"/api/v1/sales/{order['id']}/returns",
+        json={
+            "biz_date": "2026-12-01",
+            "reason": "客户退回 2 件",
+            "items": [{"sale_item_id": sale_item_id, "quantity": 2}],
+        },
+        headers=boss_headers,
+    )
+    assert returned.status_code == 201, returned.text
+    body = returned.json()
+    assert body["sale_order_id"] == order["id"]
+    assert body["total_amount"] == "50.00"
+    assert body["total_cost"] == "25.00"
+    assert body["items"][0]["quantity"] == 2
+
+    part = await _get_part(client, seed_data["part_id"], boss_headers)
+    assert part["stock"] == 8
+
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "sale_return"},
+        headers=boss_headers,
+    )
+    assert movements.json()["total"] == 1
+    assert movements.json()["items"][0]["change_qty"] == 2
+    assert movements.json()["items"][0]["source_no"] == body["return_no"]
+
+    # 已退 2 件，只剩 2 件可退；再退 3 件必须拒绝
+    over = await client.post(
+        f"/api/v1/sales/{order['id']}/returns",
+        json={
+            "reason": "超量退货",
+            "items": [{"sale_item_id": sale_item_id, "quantity": 3}],
+        },
+        headers=boss_headers,
+    )
+    assert over.status_code == 400
+    assert over.json()["code"] == "RETURN_QUANTITY_EXCEEDED"
+
+
+async def test_partial_purchase_return_removes_stock(client, seed_data, boss_headers):
+    created = await client.post(
+        "/api/v1/purchases/inbound",
+        json={
+            "supplier_id": seed_data["supplier_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 5, "price": "13.00"}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+    purchase_item_id = order["items"][0]["id"]
+
+    returned = await client.post(
+        f"/api/v1/purchases/{order['id']}/returns",
+        json={
+            "biz_date": "2026-12-01",
+            "reason": "来料不合格退回 2 件",
+            "items": [{"purchase_item_id": purchase_item_id, "quantity": 2}],
+        },
+        headers=boss_headers,
+    )
+    assert returned.status_code == 201, returned.text
+    body = returned.json()
+    assert body["total_amount"] == "26.00"
+    assert body["items"][0]["quantity"] == 2
+
+    part = await _get_part(client, seed_data["part_id"], boss_headers)
+    assert part["stock"] == 13
+
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "purchase_return"},
+        headers=boss_headers,
+    )
+    assert movements.json()["total"] == 1
+    assert movements.json()["items"][0]["change_qty"] == -2

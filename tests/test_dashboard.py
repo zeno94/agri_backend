@@ -124,3 +124,41 @@ async def test_dashboard_report_is_boss_only(client, seed_data, employee_headers
 
     assert response.status_code == 403
     assert response.json()["code"] == "FORBIDDEN"
+
+
+async def test_dashboard_report_nets_partial_return(client, seed_data, boss_headers):
+    created = await client.post(
+        "/api/v1/sales/outbound",
+        json={
+            "customer_id": seed_data["customer_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 4}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+    sale_item_id = order["items"][0]["id"]
+
+    returned = await client.post(
+        f"/api/v1/sales/{order['id']}/returns",
+        json={
+            "reason": "部分退货",
+            "items": [{"sale_item_id": sale_item_id, "quantity": 1}],
+        },
+        headers=boss_headers,
+    )
+    assert returned.status_code == 201, returned.text
+
+    today = datetime.now(UTC).astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    report = await client.get(
+        "/api/v1/dashboard/report",
+        params={"start_date": today, "end_date": today},
+        headers=boss_headers,
+    )
+    assert report.status_code == 200, report.text
+    body = report.json()
+    assert Decimal(body["sales_amount"]) == Decimal("75.00")
+    assert body["items_sold"] == 3
+    assert Decimal(body["sales_return_amount"]) == Decimal("25.00")
+    assert Decimal(body["sales_return_cost"]) == Decimal("12.50")
+    assert Decimal(body["gross_profit"]) == Decimal("37.50")

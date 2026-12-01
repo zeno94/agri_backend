@@ -64,6 +64,7 @@ async def test_parts_list_is_cached_and_invalidated(client, seed_data, boss_head
                 stock=1,
                 safe_stock=1,
                 purchase_price=Decimal("10.00"),
+                avg_cost=Decimal("10.00"),
                 sale_price=Decimal("20.00"),
             )
         )
@@ -93,7 +94,7 @@ async def test_parts_list_is_cached_and_invalidated(client, seed_data, boss_head
     assert third.json()["total"] == 2, "缓存失效后应回源数据库，读到直接插入的数据"
 
 
-async def test_create_part_writes_opening_stock_log(client, seed_data, boss_headers):
+async def test_create_part_starts_with_zero_stock(client, seed_data, boss_headers):
     created = await client.post(
         "/api/v1/parts",
         json={
@@ -110,47 +111,62 @@ async def test_create_part_writes_opening_stock_log(client, seed_data, boss_head
     )
     assert created.status_code == 201, created.text
     part_id = created.json()["id"]
-    assert created.json()["stock"] == 7
+    assert created.json()["stock"] == 0, "V2 新增配件不允许直接写库存"
 
-    logs = await client.get(
-        "/api/v1/inventory/logs",
+    movements = await client.get(
+        "/api/v1/inventory/movements",
         params={"part_id": part_id},
         headers=boss_headers,
     )
-    assert logs.status_code == 200
-    body = logs.json()
-    assert body["total"] == 1
-    log = body["items"][0]
-    assert log["change_type"] == "check"
-    assert log["change_qty"] == 7
-    assert log["before_stock"] == 0
-    assert log["after_stock"] == 7
-    assert log["operator_id"] == seed_data["boss_id"]
+    assert movements.status_code == 200
+    assert movements.json()["total"] == 0
 
 
-async def test_update_part_and_stock_adjustment_log(client, seed_data, boss_headers):
+async def test_update_part_and_inventory_adjustment(client, seed_data, boss_headers):
     part_id = seed_data["part_id"]
 
     updated = await client.put(
         f"/api/v1/parts/{part_id}",
-        json={"sale_price": "28.00", "stock": 4},
+        json={"sale_price": "28.00", "safe_stock": 7, "purchase_price": "13.00"},
         headers=boss_headers,
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["sale_price"] == "28.00"
-    assert updated.json()["stock"] == 4
+    assert updated.json()["safe_stock"] == 7
+    assert updated.json()["stock"] == 10
 
-    logs = await client.get(
-        "/api/v1/inventory/logs",
-        params={"part_id": part_id},
+    adjusted = await client.post(
+        "/api/v1/inventory/adjustments",
+        json={
+            "type": "count_loss",
+            "biz_date": "2026-12-01",
+            "reason": "盘点损耗",
+            "items": [{"part_id": part_id, "change_qty": -6, "unit_cost": "12.50"}],
+        },
         headers=boss_headers,
     )
-    assert logs.json()["total"] == 1
-    log = logs.json()["items"][0]
-    assert log["change_type"] == "check"
-    assert log["change_qty"] == -6
-    assert log["before_stock"] == 10
-    assert log["after_stock"] == 4
+    assert adjusted.status_code == 201, adjusted.text
+    body = adjusted.json()
+    assert body["type"] == "count_loss"
+    assert body["items"][0]["before_stock"] == 10
+    assert body["items"][0]["after_stock"] == 4
+    assert Decimal(body["total_amount"]) == Decimal("-75.00")
+
+    part = await client.get(f"/api/v1/parts/{part_id}", headers=boss_headers)
+    assert part.json()["stock"] == 4
+
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": part_id, "source_type": "adjustment"},
+        headers=boss_headers,
+    )
+    assert movements.status_code == 200
+    assert movements.json()["total"] == 1
+    movement = movements.json()["items"][0]
+    assert movement["change_qty"] == -6
+    assert movement["before_stock"] == 10
+    assert movement["after_stock"] == 4
+    assert movement["source_no"] == body["adjustment_no"]
 
 
 async def test_warning_lists_parts_below_safe_stock(client, seed_data, boss_headers):

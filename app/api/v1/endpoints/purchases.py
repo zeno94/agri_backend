@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
-from app.api.deps import CacheClient, CurrentUser, DbSession, require_module
+from app.api.deps import CacheClient, CurrentBoss, CurrentUser, DbSession, require_module
 from app.core import idempotency, metrics
 from app.core.exceptions import AppError
 from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut, PurchaseOrderPage
@@ -113,3 +113,17 @@ async def list_purchases(
         supplier_id=supplier_id,
         keyword=keyword.strip() if keyword else None,
     )
+
+
+@router.post(
+    "/{order_id}/void",
+    response_model=PurchaseOrderOut,
+    summary="整单作废采购入库（仅 boss）",
+)
+async def void_purchase_order(
+    order_id: int,
+    db: DbSession,
+    cache: CacheClient,
+    current_boss: CurrentBoss,
+) -> PurchaseOrderOut:
+    return await purchase_service.void_inbound(db, cache, order_id, current_boss)

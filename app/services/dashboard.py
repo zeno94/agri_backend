@@ -117,6 +117,7 @@ async def get_report(
         db, start_date=start_date, end_date=end_date
     )
     data_start, data_end = await crud_dashboard.sales_data_range(db)
+    inventory_quantity, inventory_value = await crud_dashboard.inventory_summary(db)
 
     gross_profit = money(sales_amount - cogs)
     gross_margin = money(gross_profit / sales_amount * Decimal("100")) if sales_amount else Decimal("0.00")
@@ -160,6 +161,8 @@ async def get_report(
         purchase_order_count=purchase_orders,
         gross_profit=gross_profit,
         gross_margin=gross_margin,
+        inventory_quantity=inventory_quantity,
+        inventory_value=money(inventory_value),
         top_parts=[
             ReportPartOut(
                 part_id=part_id,

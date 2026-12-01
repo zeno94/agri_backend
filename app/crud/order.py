@@ -48,9 +48,10 @@ async def list_purchase_orders(
         select(
             func.count(PurchaseOrder.id),
             func.coalesce(func.sum(PurchaseOrder.total_amount), 0),
-        ).where(*conditions)
+        ).where(*conditions, PurchaseOrder.status == "completed")
     )
-    total, total_amount = summary.one()
+    _, total_amount = summary.one()
+    total = await db.scalar(select(func.count(PurchaseOrder.id)).where(*conditions)) or 0
     rows = await db.scalars(
         select(PurchaseOrder)
         .where(*conditions)
@@ -88,9 +89,10 @@ async def list_sale_orders(
         select(
             func.count(SaleOrder.id),
             func.coalesce(func.sum(SaleOrder.total_amount), 0),
-        ).where(*conditions)
+        ).where(*conditions, SaleOrder.status == "completed")
     )
-    total, total_amount = summary.one()
+    _, total_amount = summary.one()
+    total = await db.scalar(select(func.count(SaleOrder.id)).where(*conditions)) or 0
 
     rows = await db.scalars(
         select(SaleOrder)

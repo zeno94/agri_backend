@@ -190,6 +190,16 @@ async def sales_trend(db: AsyncSession, *, start_date: date, end_date: date) -> 
     return [(str(row[0])[:10], Decimal(str(row[1] or 0)), int(row[2] or 0)) for row in rows]
 
 
+async def inventory_summary(db: AsyncSession) -> tuple[int, Decimal]:
+    """当前库存数量与按移动平均成本估算的库存金额。"""
+    stmt = select(
+        func.coalesce(func.sum(Part.stock), 0),
+        func.coalesce(func.sum(Part.stock * Part.avg_cost), 0),
+    )
+    quantity, value = (await db.execute(stmt)).one()
+    return int(quantity), Decimal(str(value))
+
+
 async def sales_data_range(db: AsyncSession) -> tuple[date | None, date | None]:
     """库内已完成销售单的最早 / 最晚业务日期。"""
     stmt = select(func.min(SaleOrder.biz_date), func.max(SaleOrder.biz_date)).where(

@@ -74,6 +74,8 @@ class DashboardReportOut(BaseModel):
     purchase_order_count: int = Field(..., description="采购单数")
     gross_profit: Decimal = Field(..., description="销售毛利（销售额 - 参考进货成本）")
     gross_margin: Decimal = Field(..., description="毛利率（百分比，30.89 表示 30.89%）")
+    inventory_quantity: int = Field(0, description="当前库存件数")
+    inventory_value: Decimal = Field(Decimal("0.00"), description="当前库存金额（移动平均成本）")
 
     top_parts: list[ReportPartOut] = Field(..., description="销售额 Top 5 配件")
     top_customers: list[TopCustomerOut] = Field(..., description="销售额 Top 5 客户")

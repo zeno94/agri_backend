@@ -25,6 +25,7 @@ class OrderStatus(StrEnum):
 
     PENDING = "pending"
     COMPLETED = "completed"
+    VOIDED = "voided"
 
 
 class ChangeType(StrEnum):

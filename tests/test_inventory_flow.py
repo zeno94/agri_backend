@@ -295,3 +295,70 @@ async def test_sale_outbound_supports_three_items(client, seed_data, boss_header
     assert body["customer_name"] == "王建军"
     assert body["customer_display_name"] == "王建军（开封市杞县邢口镇冷屯村）"
     assert Decimal(body["total_amount"]) == Decimal("25.00") + Decimal("136.00") + Decimal("60.00")
+
+
+async def test_void_sale_order_restores_stock_and_cost(client, seed_data, boss_headers):
+    created = await client.post(
+        "/api/v1/sales/outbound",
+        json={
+            "customer_id": seed_data["customer_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 4}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+
+    voided = await client.post(f"/api/v1/sales/{order['id']}/void", headers=boss_headers)
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+
+    part = await _get_part(client, seed_data["part_id"], boss_headers)
+    assert part["stock"] == 10
+
+    returns = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "sale_return"},
+        headers=boss_headers,
+    )
+    assert returns.json()["total"] == 1
+    assert returns.json()["items"][0]["change_qty"] == 4
+    assert returns.json()["items"][0]["source_no"] == order["order_no"]
+
+    sales = await client.get("/api/v1/sales", headers=boss_headers)
+    assert sales.json()["total"] == 1
+    assert Decimal(sales.json()["total_amount"]) == Decimal("0.00")
+    assert sales.json()["items"][0]["status"] == "voided"
+
+
+async def test_void_purchase_order_removes_stock_and_purchase_amount(client, seed_data, boss_headers):
+    created = await client.post(
+        "/api/v1/purchases/inbound",
+        json={
+            "supplier_id": seed_data["supplier_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 5, "price": "13.00"}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+
+    voided = await client.post(f"/api/v1/purchases/{order['id']}/void", headers=boss_headers)
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+
+    part = await _get_part(client, seed_data["part_id"], boss_headers)
+    assert part["stock"] == 10
+
+    returns = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": seed_data["part_id"], "source_type": "purchase_return"},
+        headers=boss_headers,
+    )
+    assert returns.json()["total"] == 1
+    assert returns.json()["items"][0]["change_qty"] == -5
+
+    purchases = await client.get("/api/v1/purchases", headers=boss_headers)
+    assert purchases.json()["total"] == 1
+    assert Decimal(purchases.json()["total_amount"]) == Decimal("0.00")
+    assert purchases.json()["items"][0]["status"] == "voided"

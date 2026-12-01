@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 class SaleOrder(TimestampMixin, Base):
     __tablename__ = "sale_orders"
     __table_args__ = (
-        CheckConstraint("status IN ('pending', 'completed')", name="status"),
+        CheckConstraint("status IN ('pending', 'completed', 'voided')", name="status"),
         Index("ix_sale_orders_status_created_at", "status", "created_at"),
     )
 

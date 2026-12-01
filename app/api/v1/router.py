@@ -9,6 +9,7 @@ from app.api.v1.endpoints import (
     auth,
     customers,
     dashboard,
+    exports,
     inventory,
     modules,
     parts,
@@ -27,6 +28,7 @@ api_router.include_router(suppliers.router)
 api_router.include_router(purchases.router)
 api_router.include_router(sales.router)
 api_router.include_router(dashboard.router)
+api_router.include_router(exports.router)
 api_router.include_router(inventory.router)
 api_router.include_router(users.router)
 api_router.include_router(modules.router)

@@ -61,5 +61,6 @@ class AdjustmentType(StrEnum):
 class AdjustmentStatus(StrEnum):
     """库存调整单状态。"""
 
+    PENDING = "pending"
     POSTED = "posted"
     VOIDED = "voided"

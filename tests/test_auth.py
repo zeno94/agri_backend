@@ -134,3 +134,42 @@ async def test_health_check(client):
 
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+async def test_employee_can_change_own_password(client, seed_data):
+    import asyncio
+
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "staff", "password": "Staff@123456"},
+    )
+    assert login.status_code == 200, login.text
+    token = login.json()["access_token"]
+
+    # JWT 的 iat 只有秒级精度，跨过一个整秒边界再改密，才能稳定验证吊销水位
+    await asyncio.sleep(1.05)
+
+    changed = await client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "Staff@123456", "new_password": "Staff@654321"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert changed.status_code == 200, changed.text
+
+    expired = await client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert expired.status_code == 401
+
+    old_login = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "staff", "password": "Staff@123456"},
+    )
+    assert old_login.status_code == 401
+
+    new_login = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "staff", "password": "Staff@654321"},
+    )
+    assert new_login.status_code == 200, new_login.text

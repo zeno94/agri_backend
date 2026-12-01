@@ -16,7 +16,7 @@ from app.api.deps import BearerToken, CacheClient, CurrentUser, DbSession
 from app.core import revocation
 from app.core.exceptions import AppError
 from app.core.security import decode_access_token
-from app.schemas.auth import LoginRequest, TokenOut
+from app.schemas.auth import ChangePasswordRequest, LoginRequest, TokenOut
 from app.schemas.common import Message
 from app.schemas.user import UserOut
 from app.services import audit as audit_service
@@ -111,3 +111,25 @@ async def logout(
 @router.get("/me", response_model=UserOut, summary="当前登录用户信息")
 async def read_current_user(db: DbSession, current_user: CurrentUser) -> UserOut:
     return await user_service.get_profile(db, current_user)
+
+
+@router.post(
+    "/change-password",
+    response_model=Message,
+    summary="员工自助修改密码",
+    description="校验当前密码后更新密码，并吊销该用户全部旧 Token；前端需要重新登录。",
+)
+async def change_password(
+    payload: ChangePasswordRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+    cache: CacheClient,
+) -> Message:
+    await auth_service.change_password(
+        db,
+        user=current_user,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
+        cache=cache,
+    )
+    return Message(message="密码已修改，请使用新密码重新登录")

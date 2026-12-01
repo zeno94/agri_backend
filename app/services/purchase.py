@@ -26,7 +26,7 @@ from app.crud import order as crud_order
 from app.crud import part as crud_part
 from app.crud import supplier as crud_supplier
 from app.db.base import utcnow
-from app.models.enums import MovementSource, OrderStatus
+from app.models.enums import MovementSource, OrderStatus, UserRole
 from app.models.purchase import PurchaseItem, PurchaseOrder
 from app.models.user import User
 from app.schemas.order import OrderItemOut
@@ -81,6 +81,22 @@ async def create_inbound(
             raise AppError("PART_NOT_FOUND", "部分配件不存在", 404, detail={"part_ids": missing})
 
         biz_date = payload.biz_date or to_local_date(utcnow())
+        if operator.role != UserRole.BOSS.value:
+            overridden = []
+            for item in payload.items:
+                if item.price is None:
+                    continue
+                part = parts[item.part_id]
+                if money(item.price) != money(part.purchase_price):
+                    overridden.append(item.part_id)
+            if overridden:
+                raise AppError(
+                    "PURCHASE_PRICE_OVERRIDE_FORBIDDEN",
+                    "仅管理员可以调整采购价，员工请按配件参考进货价入库",
+                    403,
+                    detail={"part_ids": overridden},
+                )
+
         order = PurchaseOrder(
             order_no=generate_order_no("PO"),
             supplier_id=supplier.id,

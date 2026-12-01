@@ -96,7 +96,7 @@ class InventoryAdjustment(TimestampMixin, Base):
             "type IN ('opening', 'count_gain', 'count_loss', 'damage', 'other')",
             name="type",
         ),
-        CheckConstraint("status IN ('posted', 'voided')", name="status"),
+        CheckConstraint("status IN ('pending', 'posted', 'voided')", name="status"),
         Index("ix_inventory_adjustments_biz_date", "biz_date"),
         Index("ix_inventory_adjustments_operator", "operator_id", "created_at"),
     )

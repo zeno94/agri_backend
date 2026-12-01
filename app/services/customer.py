@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
@@ -155,7 +156,38 @@ async def get_detail(db: AsyncSession, customer_id: int) -> CustomerDetailOut:
     )
 
 
+async def _ensure_unique_customer(
+    db: AsyncSession,
+    *,
+    name: str,
+    phone: str | None,
+    town: str | None,
+    village: str | None,
+    exclude_id: int | None = None,
+) -> None:
+    conditions = []
+    phone = (phone or "").strip()
+    if phone:
+        conditions.append(Customer.phone == phone)
+    else:
+        conditions.extend(
+            [Customer.name == name.strip(), Customer.town == town, Customer.village == village]
+        )
+    if exclude_id is not None:
+        conditions.append(Customer.id != exclude_id)
+    exists = await db.scalar(select(Customer.id).where(*conditions).limit(1))
+    if exists is not None:
+        raise AppError("DUPLICATE_CUSTOMER", "客户已存在（手机号或姓名+村镇重复）", 409)
+
+
 async def create_customer(db: AsyncSession, payload: CustomerCreate) -> CustomerOut:
+    await _ensure_unique_customer(
+        db,
+        name=payload.name,
+        phone=payload.phone,
+        town=payload.town,
+        village=payload.village,
+    )
     customer = await crud_customer.create_customer(db, payload.model_dump())
     await db.commit()
     await db.refresh(customer)
@@ -167,6 +199,14 @@ async def update_customer(db: AsyncSession, customer_id: int, payload: CustomerU
     if customer is None:
         raise AppError("CUSTOMER_NOT_FOUND", "客户不存在", 404)
     values = payload.model_dump(exclude_unset=True)
+    await _ensure_unique_customer(
+        db,
+        name=values.get("name", customer.name),
+        phone=values.get("phone", customer.phone),
+        town=values.get("town", customer.town),
+        village=values.get("village", customer.village),
+        exclude_id=customer_id,
+    )
     await crud_customer.update_customer(db, customer, values)
     await db.commit()
     await db.refresh(customer)

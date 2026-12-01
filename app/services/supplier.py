@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
 from app.core.money import money
 from app.crud import supplier as crud_supplier
+from app.models.supplier import Supplier
 from app.schemas.common import Page
 from app.schemas.supplier import (
     SupplierCreate,
@@ -42,7 +44,17 @@ async def list_options(db: AsyncSession) -> list[SupplierOptionOut]:
     return [SupplierOptionOut.model_validate(s) for s in await crud_supplier.options(db)]
 
 
+async def _ensure_unique_supplier(db: AsyncSession, name: str, exclude_id: int | None = None) -> None:
+    conditions = [Supplier.name == name.strip()]
+    if exclude_id is not None:
+        conditions.append(Supplier.id != exclude_id)
+    exists = await db.scalar(select(Supplier.id).where(*conditions).limit(1))
+    if exists is not None:
+        raise AppError("DUPLICATE_SUPPLIER", "供应商名称已存在", 409)
+
+
 async def create_supplier(db: AsyncSession, payload: SupplierCreate) -> SupplierOut:
+    await _ensure_unique_supplier(db, payload.name)
     supplier = await crud_supplier.create_supplier(db, payload.model_dump())
     await db.commit()
     await db.refresh(supplier)
@@ -53,7 +65,10 @@ async def update_supplier(db: AsyncSession, supplier_id: int, payload: SupplierU
     supplier = await crud_supplier.get_by_id(db, supplier_id)
     if supplier is None:
         raise AppError("SUPPLIER_NOT_FOUND", "供应商不存在", 404)
-    await crud_supplier.update_supplier(db, supplier, payload.model_dump(exclude_unset=True))
+    values = payload.model_dump(exclude_unset=True)
+    if "name" in values:
+        await _ensure_unique_supplier(db, values["name"], exclude_id=supplier_id)
+    await crud_supplier.update_supplier(db, supplier, values)
     await db.commit()
     await db.refresh(supplier)
     return _out(supplier)

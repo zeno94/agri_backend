@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pydantic import ValidationError
 from redis.asyncio import Redis
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import (
@@ -22,6 +23,7 @@ from app.core.cache import (
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.crud import part as crud_part
+from app.models.part import Part
 from app.models.user import User
 from app.schemas.common import Page
 from app.schemas.part import PartCreate, PartOut, PartUpdate, PartWarningOut
@@ -81,6 +83,17 @@ async def create_part(
     operator: User,
 ) -> PartOut:
     """新增配件。库存固定为 0，期初/盘盈必须走库存调整单。"""
+    duplicate = await db.scalar(
+        select(Part.id)
+        .where(
+            Part.name == payload.name.strip(),
+            Part.model == payload.model.strip(),
+            Part.brand == payload.brand.strip(),
+        )
+        .limit(1)
+    )
+    if duplicate is not None:
+        raise AppError("DUPLICATE_PART", "配件已存在（名称+型号+品牌重复）", 409)
     try:
         values = payload.model_dump()
         values.pop("stock", None)
@@ -108,6 +121,19 @@ async def update_part(
         raise AppError("PART_NOT_FOUND", "配件不存在", 404)
 
     values = payload.model_dump(exclude_unset=True)
+    if any(key in values for key in ("name", "model", "brand")):
+        duplicate = await db.scalar(
+            select(Part.id)
+            .where(
+                Part.name == values.get("name", part.name).strip(),
+                Part.model == values.get("model", part.model).strip(),
+                Part.brand == values.get("brand", part.brand).strip(),
+                Part.id != part_id,
+            )
+            .limit(1)
+        )
+        if duplicate is not None:
+            raise AppError("DUPLICATE_PART", "配件已存在（名称+型号+品牌重复）", 409)
     try:
         if values:
             await crud_part.apply_update(db, part, values)

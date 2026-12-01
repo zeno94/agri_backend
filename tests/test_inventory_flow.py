@@ -39,6 +39,11 @@ async def _create_simple_part(client, headers, name: str, stock: int, safe_stock
             headers=headers,
         )
         assert adjusted.status_code == 201, adjusted.text
+        approved = await client.post(
+            f"/api/v1/inventory/adjustments/{adjusted.json()['id']}/approve",
+            headers=headers,
+        )
+        assert approved.status_code == 200, approved.text
     return part_id
 
 

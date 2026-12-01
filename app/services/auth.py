@@ -5,11 +5,13 @@ from __future__ import annotations
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import revocation
 from app.core.exceptions import AppError
 from app.core.security import (
     AUTH_HEADERS,
     DUMMY_PASSWORD_HASH,
     create_access_token,
+    hash_password_async,
     verify_password_async,
 )
 from app.crud import user as crud_user
@@ -124,4 +126,31 @@ async def login(
         token_type="bearer",
         expires_in=expires_in,
         user=await user_service.get_profile(db, user),
+    )
+
+
+async def change_password(
+    db: AsyncSession,
+    *,
+    user,
+    current_password: str,
+    new_password: str,
+    cache,
+) -> None:
+    """员工自助改密：校验当前密码，更新哈希并吊销全部旧 Token。"""
+    if not await verify_password_async(current_password, user.password_hash):
+        raise AppError("INVALID_CURRENT_PASSWORD", "当前密码不正确", 400)
+    if current_password == new_password:
+        raise AppError("PASSWORD_UNCHANGED", "新密码不能与当前密码相同", 400)
+
+    user.password_hash = await hash_password_async(new_password)
+    await db.commit()
+    await revocation.revoke_user_tokens(cache, user.id)
+    await audit_service.record(
+        db,
+        user=user,
+        action="auth.change_password",
+        module="auth",
+        detail={"result": "success"},
+        commit=True,
     )

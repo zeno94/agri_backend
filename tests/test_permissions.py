@@ -79,7 +79,7 @@ async def test_employee_can_purchase_and_sale(client, seed_data, employee_header
         "/api/v1/purchases/inbound",
         json={
             "supplier_id": seed_data["supplier_id"],
-            "items": [{"part_id": seed_data["part_id"], "quantity": 4, "price": "12.00"}],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 4}],
         },
         headers=employee_headers,
     )
@@ -106,3 +106,16 @@ async def test_employee_cannot_read_admin_modules(client, seed_data, employee_he
     for endpoint in ("/api/v1/suppliers", "/api/v1/users", "/api/v1/modules"):
         response = await client.get(endpoint, headers=employee_headers)
         assert response.status_code == 403, f"{endpoint}: {response.text}"
+
+
+async def test_employee_cannot_override_purchase_price(client, seed_data, employee_headers):
+    response = await client.post(
+        "/api/v1/purchases/inbound",
+        json={
+            "supplier_id": seed_data["supplier_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 1, "price": "99.00"}],
+        },
+        headers=employee_headers,
+    )
+    assert response.status_code == 403
+    assert response.json()["code"] == "PURCHASE_PRICE_OVERRIDE_FORBIDDEN"

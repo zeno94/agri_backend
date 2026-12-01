@@ -39,7 +39,7 @@ async def test_employee_only_sees_own_audit_logs(client, seed_data, boss_headers
         "/api/v1/purchases/inbound",
         json={
             "supplier_id": seed_data["supplier_id"],
-            "items": [{"part_id": seed_data["part_id"], "quantity": 2, "price": "12.00"}],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 2}],
         },
         headers=employee_headers,
     )

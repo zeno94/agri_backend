@@ -164,3 +164,29 @@ async def list_return_records(
         size=size,
         pages=calc_pages(total, size),
     )
+
+
+@router.post(
+    "/adjustments/{adjustment_id}/approve",
+    response_model=InventoryAdjustmentOut,
+    summary="审批并过账库存调整单（仅 boss）",
+)
+async def approve_inventory_adjustment(
+    adjustment_id: int,
+    db: DbSession,
+    current_boss: CurrentBoss,
+) -> InventoryAdjustmentOut:
+    return await adjustment_service.approve_adjustment(db, adjustment_id, current_boss)
+
+
+@router.post(
+    "/adjustments/{adjustment_id}/void",
+    response_model=InventoryAdjustmentOut,
+    summary="作废库存调整单（仅 boss）",
+)
+async def void_inventory_adjustment(
+    adjustment_id: int,
+    db: DbSession,
+    current_boss: CurrentBoss,
+) -> InventoryAdjustmentOut:
+    return await adjustment_service.void_adjustment(db, adjustment_id, current_boss)

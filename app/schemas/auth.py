@@ -25,3 +25,8 @@ class TokenOut(BaseModel):
     token_type: str = Field(default="bearer", description="令牌类型")
     expires_in: int = Field(..., description="有效期（秒）")
     user: UserOut = Field(..., description="当前登录用户信息")
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)

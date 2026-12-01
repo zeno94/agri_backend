@@ -146,8 +146,20 @@ async def test_update_part_and_inventory_adjustment(client, seed_data, boss_head
         headers=boss_headers,
     )
     assert adjusted.status_code == 201, adjusted.text
-    body = adjusted.json()
-    assert body["type"] == "count_loss"
+    pending = adjusted.json()
+    assert pending["status"] == "pending"
+    assert pending["items"][0]["before_stock"] == 0
+
+    part = await client.get(f"/api/v1/parts/{part_id}", headers=boss_headers)
+    assert part.json()["stock"] == 10, "待审批调整单不能提前改库存"
+
+    approved = await client.post(
+        f"/api/v1/inventory/adjustments/{pending['id']}/approve",
+        headers=boss_headers,
+    )
+    assert approved.status_code == 200, approved.text
+    body = approved.json()
+    assert body["status"] == "posted"
     assert body["items"][0]["before_stock"] == 10
     assert body["items"][0]["after_stock"] == 4
     assert Decimal(body["total_amount"]) == Decimal("-75.00")
@@ -206,3 +218,67 @@ async def test_part_validation_errors(client, seed_data, boss_headers):
     )
     assert empty_update.status_code == 422
     assert empty_update.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_pending_adjustment_can_be_rejected_without_stock_change(client, seed_data, boss_headers):
+    part_id = seed_data["part_id"]
+    created = await client.post(
+        "/api/v1/inventory/adjustments",
+        json={
+            "type": "count_gain",
+            "biz_date": "2026-12-01",
+            "reason": "待审批盘盈",
+            "items": [{"part_id": part_id, "change_qty": 5, "unit_cost": "12.50"}],
+        },
+        headers=boss_headers,
+    )
+    assert created.status_code == 201, created.text
+    adjustment_id = created.json()["id"]
+
+    voided = await client.post(
+        f"/api/v1/inventory/adjustments/{adjustment_id}/void",
+        headers=boss_headers,
+    )
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+
+    part = await client.get(f"/api/v1/parts/{part_id}", headers=boss_headers)
+    assert part.json()["stock"] == 10
+
+    movements = await client.get(
+        "/api/v1/inventory/movements",
+        params={"part_id": part_id, "source_type": "adjustment"},
+        headers=boss_headers,
+    )
+    assert movements.json()["total"] == 0
+
+
+async def test_posted_adjustment_void_reverses_stock(client, seed_data, boss_headers):
+    part_id = seed_data["part_id"]
+    created = await client.post(
+        "/api/v1/inventory/adjustments",
+        json={
+            "type": "count_gain",
+            "biz_date": "2026-12-01",
+            "reason": "盘盈",
+            "items": [{"part_id": part_id, "change_qty": 5, "unit_cost": "12.50"}],
+        },
+        headers=boss_headers,
+    )
+    adjustment_id = created.json()["id"]
+    approved = await client.post(
+        f"/api/v1/inventory/adjustments/{adjustment_id}/approve",
+        headers=boss_headers,
+    )
+    assert approved.status_code == 200, approved.text
+    part = await client.get(f"/api/v1/parts/{part_id}", headers=boss_headers)
+    assert part.json()["stock"] == 15
+
+    voided = await client.post(
+        f"/api/v1/inventory/adjustments/{adjustment_id}/void",
+        headers=boss_headers,
+    )
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+    part = await client.get(f"/api/v1/parts/{part_id}", headers=boss_headers)
+    assert part.json()["stock"] == 10

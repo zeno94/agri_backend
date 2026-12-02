@@ -272,6 +272,19 @@ async def void_outbound(
     if order.status != OrderStatus.COMPLETED.value:
         raise AppError("ORDER_NOT_VOIDABLE", "只有已完成的销售单可以作废", 409)
 
+    return_count = await db.scalar(
+        select(func.count(SaleReturn.id)).where(
+            SaleReturn.sale_order_id == order.id,
+            SaleReturn.status == "posted",
+        )
+    )
+    if return_count:
+        raise AppError(
+            "ORDER_HAS_RETURNS",
+            "该销售单已有退货记录，不能整单作废；请先处理退货或使用反向调整",
+            409,
+        )
+
     try:
         parts = await crud_part.lock_parts_by_ids(db, [item.part_id for item in order.items])
         missing = sorted({item.part_id for item in order.items} - parts.keys())

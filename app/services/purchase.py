@@ -14,7 +14,7 @@ from datetime import date
 from decimal import Decimal
 
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,6 +28,7 @@ from app.crud import supplier as crud_supplier
 from app.db.base import utcnow
 from app.models.enums import MovementSource, OrderStatus, UserRole
 from app.models.purchase import PurchaseItem, PurchaseOrder
+from app.models.returns import PurchaseReturn
 from app.models.user import User
 from app.schemas.order import OrderItemOut
 from app.schemas.purchase import PurchaseOrderCreate, PurchaseOrderOut, PurchaseOrderPage
@@ -200,6 +201,19 @@ async def void_inbound(
         raise AppError("ORDER_ALREADY_VOIDED", "采购单已作废", 409)
     if order.status != OrderStatus.COMPLETED.value:
         raise AppError("ORDER_NOT_VOIDABLE", "只有已完成的采购单可以作废", 409)
+
+    return_count = await db.scalar(
+        select(func.count(PurchaseReturn.id)).where(
+            PurchaseReturn.purchase_order_id == order.id,
+            PurchaseReturn.status == "posted",
+        )
+    )
+    if return_count:
+        raise AppError(
+            "ORDER_HAS_RETURNS",
+            "该采购单已有退货记录，不能整单作废；请先处理退货或使用反向调整",
+            409,
+        )
 
     try:
         parts = await crud_part.lock_parts_by_ids(db, [item.part_id for item in order.items])

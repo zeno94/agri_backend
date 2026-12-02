@@ -428,6 +428,13 @@ async def test_partial_sale_return_restores_stock_and_cost(client, seed_data, bo
     assert over.status_code == 400
     assert over.json()["code"] == "RETURN_QUANTITY_EXCEEDED"
 
+    blocked_void = await client.post(
+        f"/api/v1/sales/{order['id']}/void",
+        headers=boss_headers,
+    )
+    assert blocked_void.status_code == 409
+    assert blocked_void.json()["code"] == "ORDER_HAS_RETURNS"
+
     records = await client.get(
         "/api/v1/inventory/returns",
         params={"kind": "sale"},
@@ -476,6 +483,13 @@ async def test_partial_purchase_return_removes_stock(client, seed_data, boss_hea
     )
     assert movements.json()["total"] == 1
     assert movements.json()["items"][0]["change_qty"] == -2
+
+    blocked_void = await client.post(
+        f"/api/v1/purchases/{order['id']}/void",
+        headers=boss_headers,
+    )
+    assert blocked_void.status_code == 409
+    assert blocked_void.json()["code"] == "ORDER_HAS_RETURNS"
 
 
 async def test_sale_accepts_decimal_unit_price(client, seed_data, boss_headers):

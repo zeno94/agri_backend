@@ -16,7 +16,7 @@ from datetime import date
 from decimal import Decimal
 
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -30,6 +30,7 @@ from app.crud import order as crud_order
 from app.crud import part as crud_part
 from app.db.base import utcnow
 from app.models.enums import MovementSource, OrderStatus, UserRole
+from app.models.returns import SaleReturn, SaleReturnItem
 from app.models.sale import SaleItem, SaleOrder
 from app.models.user import User
 from app.schemas.order import OrderItemOut
@@ -42,13 +43,25 @@ from app.services.inventory import weighted_average_cost
 logger = get_logger(__name__)
 
 
-def _to_out(order: SaleOrder) -> SaleOrderOut:
+def _to_out(order: SaleOrder, returned: dict[int, int] | None = None) -> SaleOrderOut:
+    returned = returned or {}
+    total_sold = sum(item.quantity for item in order.items)
+    total_returned = sum(min(returned.get(item.id, 0), item.quantity) for item in order.items)
+    if order.status == OrderStatus.VOIDED.value:
+        return_status = "voided"
+    elif total_returned >= total_sold and total_sold > 0:
+        return_status = "full"
+    elif total_returned > 0:
+        return_status = "partial"
+    else:
+        return_status = "none"
     return SaleOrderOut(
         id=order.id,
         order_no=order.order_no,
         customer_id=order.customer_id,
         customer_name=order.customer.name if order.customer is not None else "",
         customer_display_name=(build_customer_display_name(order.customer) if order.customer is not None else ""),
+        return_status=return_status,
         total_amount=money(order.total_amount),
         status=OrderStatus(order.status),
         operator_id=order.operator_id,
@@ -64,6 +77,8 @@ def _to_out(order: SaleOrder) -> SaleOrderOut:
                 quantity=item.quantity,
                 price=item.price,
                 cost_price=item.cost_price,
+                returned_quantity=min(returned.get(item.id, 0), item.quantity),
+                returnable_quantity=max(item.quantity - min(returned.get(item.id, 0), item.quantity), 0),
                 amount=money(item.price * item.quantity),
             )
             for item in order.items
@@ -177,6 +192,30 @@ async def create_outbound(
     return _to_out(detail)
 
 
+async def _returned_quantities_for_orders(
+    db: AsyncSession, order_ids: list[int]
+) -> dict[int, dict[int, int]]:
+    if not order_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            SaleReturn.sale_order_id,
+            SaleReturnItem.sale_item_id,
+            func.sum(SaleReturnItem.quantity),
+        )
+        .join(SaleReturnItem, SaleReturnItem.return_id == SaleReturn.id)
+        .where(
+            SaleReturn.status == "posted",
+            SaleReturn.sale_order_id.in_(order_ids),
+        )
+        .group_by(SaleReturn.sale_order_id, SaleReturnItem.sale_item_id)
+    )
+    result: dict[int, dict[int, int]] = {}
+    for order_id, sale_item_id, quantity in rows.all():
+        result.setdefault(int(order_id), {})[int(sale_item_id)] = int(quantity or 0)
+    return result
+
+
 async def list_outbound_orders(
     db: AsyncSession,
     *,
@@ -199,8 +238,9 @@ async def list_outbound_orders(
         customer_id=customer_id,
         keyword=keyword,
     )
+    returned = await _returned_quantities_for_orders(db, [order.id for order in rows])
     return SaleOrderPage(
-        items=[_to_out(order) for order in rows],
+        items=[_to_out(order, returned.get(order.id, {})) for order in rows],
         total=total,
         page=page,
         size=size,

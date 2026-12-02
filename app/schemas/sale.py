@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AliasChoices, Field, model_validator
 
@@ -55,6 +55,7 @@ class SaleOrderOut(OrderOutBase):
     customer_id: int
     customer_name: str
     customer_display_name: str
+    return_status: Literal["none", "partial", "full", "voided"] = "none"
 
 
 class SaleOrderPage(Page[SaleOrderOut]):

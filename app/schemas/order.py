@@ -54,6 +54,8 @@ class OrderItemOut(BaseModel):
     quantity: int
     price: Decimal
     cost_price: Decimal | None = None
+    returned_quantity: int = 0
+    returnable_quantity: int | None = None
     amount: Decimal = Field(..., description="小计金额 = price * quantity")
 
 

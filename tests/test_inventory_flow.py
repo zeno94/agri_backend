@@ -401,6 +401,12 @@ async def test_partial_sale_return_restores_stock_and_cost(client, seed_data, bo
     part = await _get_part(client, seed_data["part_id"], boss_headers)
     assert part["stock"] == 8
 
+    sales = await client.get("/api/v1/sales", headers=boss_headers)
+    listed = next(item for item in sales.json()["items"] if item["id"] == order["id"])
+    assert listed["return_status"] == "partial"
+    assert listed["items"][0]["returned_quantity"] == 2
+    assert listed["items"][0]["returnable_quantity"] == 2
+
     movements = await client.get(
         "/api/v1/inventory/movements",
         params={"part_id": seed_data["part_id"], "source_type": "sale_return"},

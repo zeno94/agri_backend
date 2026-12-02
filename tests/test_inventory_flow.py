@@ -470,3 +470,19 @@ async def test_partial_purchase_return_removes_stock(client, seed_data, boss_hea
     )
     assert movements.json()["total"] == 1
     assert movements.json()["items"][0]["change_qty"] == -2
+
+
+async def test_sale_accepts_decimal_unit_price(client, seed_data, boss_headers):
+    response = await client.post(
+        "/api/v1/sales/outbound",
+        json={
+            "customer_id": seed_data["customer_id"],
+            "items": [{"part_id": seed_data["part_id"], "quantity": 2, "price": "105.50"}],
+        },
+        headers=boss_headers,
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["items"][0]["price"] == "105.50"
+    assert body["total_amount"] == "211.00"
+    assert body["items"][0]["cost_price"] == "12.50"

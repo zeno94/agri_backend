@@ -1,0 +1,37 @@
+{
+  "period": {
+    "start_local": "2022-09-12",
+    "end_local": "2026-09-30",
+    "days": 1480,
+    "timezone": "Asia/Shanghai"
+  },
+  "counts": {
+    "parts": 146,
+    "customers": 1076,
+    "suppliers": 23,
+    "purchase_orders": 362,
+    "purchase_items": 989,
+    "sale_orders": 9320,
+    "sale_items": 15082,
+    "inventory_movements": 16302,
+    "sale_returns": 29,
+    "purchase_returns": 24,
+    "voided_sale_orders": 10,
+    "voided_purchase_orders": 8,
+    "inventory_adjustments": 4,
+    "audit_logs": 16165
+  },
+  "money": {
+    "sales_amount": "2706570.00",
+    "purchase_amount": "2114545.40",
+    "gross_profit": "788097.50",
+    "gross_margin_percent": "29.12",
+    "sales_return_amount": "3591.00",
+    "sales_return_cost": "2459.30",
+    "purchase_return_amount": "39027.80",
+    "inventory_value": "941377.56"
+  },
+  "inventory": {
+    "stock_quantity": 21733
+  }
+}

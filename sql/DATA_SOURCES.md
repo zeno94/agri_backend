@@ -1,26 +1,28 @@
-# 历史演示数据说明（2022-09-12 ~ 2026-10-01）
+# 历史演示数据说明（2022-09-12 ~ 2026-09-30）
 
-本目录的 SQL 是当前演示库的**完整快照**（表结构 + 数据 + Alembic 版本 0007），用于给农机配件 ERP 提供一套可直接导入、可核对、接近真实业务的历史数据。客户/供应商由 [`scripts/generate_partner_data.py`](../scripts/generate_partner_data.py) 重造并重挂历史订单，[`scripts/reshape_customers.py`](../scripts/reshape_customers.py) 追加 76 户并统一市县/手机号/标签。快照不包含数据库外键，表间按 id 逻辑关联。
+本目录的 SQL 是当前演示库的**完整 V2 快照**（表结构 + 数据 + Alembic 版本 0010），包含库存流水、调整单、销售/采购退货和整单作废，用于给农机配件 ERP 提供一套可直接导入、可核对、接近真实业务的历史数据。客户/供应商由 [`scripts/generate_partner_data.py`](../scripts/generate_partner_data.py) 重造并重挂历史订单，[`scripts/reshape_customers.py`](../scripts/reshape_customers.py) 追加 76 户并统一市县/手机号/标签。快照不包含数据库外键，表间按 id 逻辑关联。
 
 ## 一、文件
 
 | 文件 | 说明 |
 | --- | --- |
-| `seed_2022_09_12_2026_10_01.sql` | 完整数据库快照（约 10 MB），直接导入空库即可 |
-| `seed_stats.json` | 本次生成数据的行数、销售额、毛利、库存等统计 |
+| `seed_2022_09_12_2026_09_30.sql` | 当前推荐快照（约 13 MB，V2，含退货/作废/调整） |
+| `seed_stats_2022_09_12_2026_09_30.json` | 新快照的行数、销售额、退货、毛利、库存统计 |
+| `seed_2022_09_12_2026_10_01.sql` | 旧版快照（V1，仅保留备查，不推荐新导入） |
+| `seed_stats.json` | 旧版统计（仅保留备查） |
 | `DATA_SOURCES.md` | 本说明 |
 
 ## 二、导入前必须确认
 
 1. **先备份目标库**：快照会 DROP 并重建全部表。
-2. **不要再先执行 `alembic upgrade`**：快照自带表结构和 `alembic_version=0007`。
-3. 只用于本地/演示库，不要导入生产库。
-4. 使用 MySQL 8.0；快照包含 JSON 字段和 1,076 个客户、9,329 张销售单。
+2. **不要再先执行 `alembic upgrade`**：新快照自带 V2 表结构和 `alembic_version=0010`。
+3. 只用于本地/演示库；如果只替换业务数据，请保留目标库的 `users/modules/user_modules`。
+4. 使用 MySQL 8.0；快照包含 JSON 字段和 1,076 个客户、9,320 张销售单。
 
 ## 三、DBeaver 导入步骤
 
 1. 连接目标库 `agri_erp`（空库或允许重建的演示库）。
-2. 打开 `sql/seed_2022_09_12_2026_10_01.sql`。
+2. 打开 `sql/seed_2022_09_12_2026_09_30.sql`。
 3. 使用 **Execute script（执行脚本，Alt+X）**，不要只执行当前语句。
 4. 等待执行完成；文件约 10 MB，本机 MySQL 命令行约几秒。
 5. 导入后执行下方自检 SQL，核对客户/供应商/订单数量。
@@ -29,7 +31,7 @@
 
 ```bash
 mysql -u erp -p --default-character-set=utf8mb4 agri_erp \
-  < sql/seed_2022_09_12_2026_10_01.sql
+  < sql/seed_2022_09_12_2026_09_30.sql
 ```
 
 ## 四、数据规模与经营口径
@@ -38,17 +40,20 @@ mysql -u erp -p --default-character-set=utf8mb4 agri_erp \
 | --- | --- |
 | 商品 SKU | 146（含灌溉设备 20） |
 | 本地供应商 | 23（县城/市区，镇级 0） |
-| 农户客户 | 1,076（968 完整姓名 / 65 姓+称谓 / 43 未知） |
-| 采购单 / 采购明细 | 356 / 979 |
-| 销售单 / 销售明细 | 9,329 / 15,099 |
-| 库存流水 | 16,204 |
-| 操作审计 | 16,499 |
-| 日期范围 | 2022-09-12 ~ 2026-10-01（Asia/Shanghai） |
-| 销售总额 | ¥2,713,327 |
-| 按商品参考成本计算的毛利 | ¥790,282（29.13%） |
-| 月均销售额 | ¥55,829.77 |
-| 日均销售额 | ¥1,832.65 |
-| 日均销售单 | 约 6.30 单 |
+| 农户客户 | 1,076 |
+| 采购单 / 采购明细 | 362 / 989 |
+| 销售单 / 销售明细 | 9,320 / 15,082 |
+| 库存流水 | 16,302 |
+| 销售退货 / 采购退货 | 29 / 24 |
+| 已作废销售单 / 采购单 | 10 / 8 |
+| 库存调整单 | 4（期初 + 盘盈/盘亏/损坏） |
+| 操作审计 | 16,165 |
+| 日期范围 | 2022-09-12 ~ 2026-09-30（Asia/Shanghai） |
+| 销售总额（扣退货后） | ¥2,706,570 |
+| 采购总额（扣退货后） | ¥2,114,545.40 |
+| 销售退货金额 / 采购退货金额 | ¥3,591.00 / ¥39,027.80 |
+| 按商品参考成本计算的毛利 | ¥788,097.50（29.12%） |
+| 当前库存数量 / 库存金额 | 21,733 件 / ¥941,377.56 |
 
 说明：
 
@@ -60,11 +65,11 @@ mysql -u erp -p --default-character-set=utf8mb4 agri_erp \
 - 客户地域以邢口及周边为主（约 70%，含邢口/傅集/五里河/裴村店/金城街道），其余为杞县其他乡镇和通许/尉氏/兰考/祥符/睢县/民权邻县；新增 76 户按同比例追加。
 - 供应商 23 个，全部在杞县县城、开封市区或邻县县城：杞县 8、开封 7、通许 3、尉氏 2、兰考 2、睢县 1；公司制为主，不再使用“批发部/经营部”。采购单按供应商主营品类重挂，每家 8~9 张。
 - 姓名、字号、电话均为虚构演示数据，电话不是真实联系方式。
-- 销售金额按整数元记：60% 的销售单以 0 结尾（抹零），约 1% 以 9 结尾，其余 1~8 随机分布；采购金额和成本仍保留小数。
+- 历史销售单价以整数元为主；新开销售单支持两位小数。采购价按量级规整为 0.1 / 0.5 / 5 的成交档位（不再出现 104.99 这类价格）。
 - 春节闭店：三十、初一、初二、初三、初四不产生销售、采购、库存和审计交易记录，相关单据顺延到初五至初九；销售和采购交易时间均覆盖本地 07:35~20:13。
 - 日销售额大部分落在 350~2,500 元；旺季有整机/水泵大单，个别日期会到数千元；春节等窗口明显下降。
 - 毛利是“销售明细实收金额 - 商品参考成本”，**不含房租、人工、运输、税费**，所以净利会明显低于这个数。
-- 所有销售单 `status=completed`，没有退货/作废单；当前系统未实现退货流程。
+- 包含 29 张销售退货单（19 张部分退货、10 张全部退货）、24 张采购退货单、10 张已作废销售单、8 张已作废采购单和 4 张库存调整单；报表按净退货口径计算。
 - 采购单是批量补货模型，不是每笔销售都对应一笔采购。
 
 ## 五、价格来源与口径
@@ -115,8 +120,8 @@ mysql -u erp -p --default-character-set=utf8mb4 agri_erp \
 - `parts.purchase_price` 是**参考进货价**；
 - `parts.sale_price` 是**建议零售价**；
 - `purchase_items.price` 是本次实际进货单价；
-- `sale_items.price` 是本次实际成交单价（整数元）；
-- `sale_orders.total_amount` 是整单实收金额（整数元，多品 = 明细合计，单品 = 单价 × 数量）。
+- `sale_items.price` 是本次实际成交单价；
+- `sale_orders.total_amount` 是整单实收金额（多品 = 明细合计，单品 = 单价 × 数量）。
 
 整数化和抹零后，成交价约为建议零售价的 82%~117%，且全部高于商品参考成本；没有低于成本销售。
 
@@ -149,15 +154,20 @@ SELECT COUNT(*) AS sales_orders FROM sale_orders;
 SELECT COUNT(*) AS purchase_orders FROM purchase_orders;
 
 -- 1. 库存流水合计 = 配件当前库存
-SELECT p.id, p.stock, COALESCE(SUM(l.change_qty), 0) AS log_sum
+SELECT p.id, p.stock, COALESCE(SUM(m.change_qty), 0) AS movement_sum
 FROM parts p
-LEFT JOIN inventory_logs l ON l.part_id = p.id
+LEFT JOIN inventory_movements m ON m.part_id = p.id
 GROUP BY p.id, p.stock
-HAVING p.stock <> log_sum;
+HAVING p.stock <> movement_sum;
 
 -- 2. 不允许负库存
-SELECT COUNT(*) FROM inventory_logs
+SELECT COUNT(*) FROM inventory_movements
 WHERE before_stock < 0 OR after_stock < 0;
+
+-- 2.1 退货/作废数量
+SELECT COUNT(*) FROM sale_returns;
+SELECT COUNT(*) FROM purchase_returns;
+SELECT COUNT(*) FROM sale_orders WHERE status = 'voided';
 
 -- 3. 订单金额 = 明细金额合计
 SELECT o.id, o.total_amount, SUM(i.price * i.quantity) AS item_sum
@@ -172,7 +182,7 @@ SELECT MIN(created_at), MAX(created_at) FROM sale_orders;
 
 ## 九、已知简化
 
-- 没有退货/换货、作废单、预收款、赊销、发票与税额；
+- 没有换货、预收款、赊销、发票与税额；退货和作废已按 V2 口径生成；
 - 采购单是批量补货，不追求与销售单一一对应；
 - 价格是公开渠道的合理区间，不是实时报价；
 - 历史审计为业务动作级，不包含每一次页面查询；
@@ -213,12 +223,12 @@ SELECT MIN(created_at), MAX(created_at) FROM sale_orders;
 
 ### 5.2 交易流水的生成口径
 
-- 时间范围与原数据一致（2022-09-12 ~ 2026-10-01），交易日落在本地 08:00~18:59；
+- 时间范围 2022-09-12 ~ 2026-09-30，交易日落在本地 08:00~18:59；
 - 季节性强：春灌（3~5 月）和夏灌（6~8 月）是高峰，冬季几乎不动，
   月份权重见 `scripts/seed_irrigation_data.py` 的 `MONTH_FACTOR`；
 - 库存逐笔仿真：低于安全库存自动补货，任何时点库存不为负；
-- 每次变动写 `inventory_logs` 的 before/after 快照，与 `parts.stock` 严格对账；
-- 销售明细单价取整元，订单总额 = 明细金额之和（与原数据一致）；
+- V2 每次变动写 `inventory_movements` 的 before/after 快照，并与 `parts.stock` 严格对账；
+- 历史销售明细单价以整数元为主，订单总额 = 明细金额之和；新开单支持两位小数；
 - 采购供应商：水泵类走「杞县惠农水泵销售中心」，配件类走「杞县中原农机配件销售中心」；
 - **时区**：写入前 `SET time_zone='+00:00'`，落库的就是真实 UTC（本地 08~19 点 → UTC 00~11 点），
   前端按 +8 显示回营业时段。踩过的坑：不设会话时区时，本地 MySQL 的 +08:00 会话会把 timestamp

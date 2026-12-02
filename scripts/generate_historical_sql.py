@@ -87,6 +87,18 @@ def sql_str(value: str | None) -> str:
     return "'" + escaped + "'"
 
 
+def natural_price(value: Decimal | int | str) -> Decimal:
+    """把价格规整成更像人工成交的档位：<10 按 0.1，<1000 按 0.5，>=1000 按 5。"""
+    value = money(value)
+    if value < Decimal("10"):
+        step = Decimal("0.1")
+    elif value < Decimal("1000"):
+        step = Decimal("0.5")
+    else:
+        step = Decimal("5")
+    return money((value / step).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * step)
+
+
 def sql_num(value: Decimal | int) -> str:
     return format(value, "f") if isinstance(value, Decimal) else str(value)
 
@@ -457,11 +469,11 @@ def actual_sale_price(product: Product) -> Decimal:
 
     price = product.retail * Decimal(str(discount))
     floor = product.cost * Decimal("1.08")
-    return money(max(price, floor))
+    return natural_price(max(price, floor))
 
 
 def actual_purchase_price(product: Product) -> Decimal:
-    return money(product.cost * Decimal(str(RNG.uniform(0.96, 1.04))))
+    return natural_price(product.cost * Decimal(str(RNG.uniform(0.96, 1.04))))
 
 
 class Dataset:

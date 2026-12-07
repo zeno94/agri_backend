@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.api.deps import CurrentUser, DbSession, require_module
+from app.api.deps import CurrentUser, DbSession, require_any_module, require_module
 from app.schemas.common import Page
 from app.schemas.customer import (
     CustomerCreate,
@@ -16,6 +16,7 @@ from app.schemas.customer import (
     CustomerUpdate,
     FollowupCreate,
     FollowupOut,
+    QuickCustomerCreate,
 )
 from app.services import audit as audit_service
 from app.services import customer as customer_service
@@ -29,6 +30,41 @@ async def customer_options(db: DbSession, _current_user: CurrentUser) -> Page[Cu
     return Page[CustomerOptionOut](
         items=items, total=len(items), page=1, size=max(len(items), 1), pages=1 if items else 0
     )
+
+
+@router.post(
+    "/quick",
+    response_model=CustomerOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="销售页快速新建客户",
+    description="拥有 sale 或 customers 模块即可调用；只要求姓名，手机号/乡镇/村可选。",
+    dependencies=[Depends(require_any_module(["customers", "sale"]))],
+)
+async def quick_create_customer(
+    payload: QuickCustomerCreate, request: Request, db: DbSession, current_user: CurrentUser
+) -> CustomerOut:
+    result = await customer_service.create_customer(
+        db,
+        CustomerCreate(
+            name=payload.name,
+            phone=payload.phone,
+            town=payload.town,
+            village=payload.village,
+        ),
+    )
+    await audit_service.record(
+        db,
+        user=current_user,
+        action="customer.quick_create",
+        module="customers",
+        resource_type="customer",
+        resource_id=result.id,
+        method="POST",
+        path=request.url.path,
+        detail={"name": result.name, "phone": result.phone, "town": result.town},
+        request=request,
+    )
+    return result
 
 
 @router.get(

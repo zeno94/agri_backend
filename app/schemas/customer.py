@@ -32,6 +32,17 @@ class CustomerCreate(CustomerBase):
     pass
 
 
+class QuickCustomerCreate(BaseModel):
+    """销售页快速建档：只要求姓名，手机号和村镇可选。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=100)
+    phone: str | None = Field(default=None, max_length=30)
+    town: str | None = Field(default=None, max_length=50)
+    village: str | None = Field(default=None, max_length=50)
+
+
 class CustomerUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 

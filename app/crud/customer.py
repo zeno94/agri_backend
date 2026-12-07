@@ -42,9 +42,10 @@ async def list_customers(
     keyword: str | None = None,
     town: str | None = None,
     customer_type: str | None = None,
+    include_inactive: bool = False,
 ) -> tuple[list[tuple[Customer, int, Decimal, datetime | None, datetime | None]], int]:
     stats = _stats_subquery()
-    conditions = [Customer.is_active.is_(True)]
+    conditions = [] if include_inactive else [Customer.is_active.is_(True)]
     if keyword:
         escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         conditions.append(

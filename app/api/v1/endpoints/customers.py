@@ -6,8 +6,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.api.deps import CurrentUser, DbSession, require_any_module, require_module
-from app.schemas.common import Page
+from app.api.deps import CurrentBoss, CurrentUser, DbSession, require_any_module, require_module
+from app.schemas.common import Message, Page
 from app.schemas.customer import (
     CustomerCreate,
     CustomerDetailOut,
@@ -80,9 +80,16 @@ async def list_customers(
     keyword: Annotated[str | None, Query(max_length=100, description="姓名/电话")] = None,
     town: Annotated[str | None, Query(max_length=50)] = None,
     customer_type: Annotated[str | None, Query(max_length=30)] = None,
+    include_inactive: bool = False,
 ) -> Page[CustomerOut]:
     return await customer_service.list_customers(
-        db, page=page, size=size, keyword=keyword, town=town, customer_type=customer_type
+        db,
+        page=page,
+        size=size,
+        keyword=keyword,
+        town=town,
+        customer_type=customer_type,
+        include_inactive=include_inactive,
     )
 
 
@@ -145,6 +152,30 @@ async def update_customer(
         request=request,
     )
     return result
+
+
+@router.delete(
+    "/{customer_id}",
+    response_model=Message,
+    summary="删除客户（仅 boss，且无订单/跟进）",
+)
+async def delete_customer(
+    customer_id: int, request: Request, db: DbSession, current_boss: CurrentBoss
+) -> Message:
+    await customer_service.delete_customer(db, customer_id)
+    await audit_service.record(
+        db,
+        user=current_boss,
+        action="customer.delete",
+        module="customers",
+        resource_type="customer",
+        resource_id=customer_id,
+        method="DELETE",
+        path=request.url.path,
+        detail={"customer_id": customer_id},
+        request=request,
+    )
+    return Message(message="客户已删除")
 
 
 @router.post(

@@ -5,13 +5,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
 from app.core.money import money
 from app.crud import customer as crud_customer
 from app.models.customer import Customer, CustomerFollowup
+from app.models.sale import SaleOrder
 from app.models.user import User
 from app.schemas.common import Page
 from app.schemas.customer import (
@@ -91,6 +92,7 @@ async def list_customers(
     keyword: str | None = None,
     town: str | None = None,
     customer_type: str | None = None,
+    include_inactive: bool = False,
 ) -> Page[CustomerOut]:
     rows, total = await crud_customer.list_customers(
         db,
@@ -99,6 +101,7 @@ async def list_customers(
         keyword=keyword,
         town=town,
         customer_type=customer_type,
+        include_inactive=include_inactive,
     )
     items = [
         _out(customer, _stats(count, amount, first_at, last_at)) for customer, count, amount, first_at, last_at in rows
@@ -212,6 +215,30 @@ async def update_customer(db: AsyncSession, customer_id: int, payload: CustomerU
     await db.refresh(customer)
     stats = CustomerStats()
     return _out(customer, stats)
+
+
+async def delete_customer(db: AsyncSession, customer_id: int) -> None:
+    """硬删除只允许没有订单/跟进的客户；有历史请用停用。"""
+    customer = await crud_customer.get_by_id(db, customer_id)
+    if customer is None:
+        raise AppError("CUSTOMER_NOT_FOUND", "客户不存在", 404)
+
+    order_count = await db.scalar(
+        select(func.count(SaleOrder.id)).where(SaleOrder.customer_id == customer_id)
+    ) or 0
+    followup_count = await db.scalar(
+        select(func.count(CustomerFollowup.id)).where(CustomerFollowup.customer_id == customer_id)
+    ) or 0
+    if order_count or followup_count:
+        raise AppError(
+            "CUSTOMER_HAS_HISTORY",
+            "客户已有订单或跟进记录，不能删除；请改为停用",
+            409,
+            detail={"order_count": int(order_count), "followup_count": int(followup_count)},
+        )
+
+    await db.delete(customer)
+    await db.commit()
 
 
 async def add_followup(
